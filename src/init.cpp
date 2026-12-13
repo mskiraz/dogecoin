@@ -443,6 +443,8 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-limitdescendantsize=<n>", strprintf("Do not accept transactions if any ancestor would have more than <n> kilobytes of in-mempool descendants (default: %u).", DEFAULT_DESCENDANT_SIZE_LIMIT));
         strUsage += HelpMessageOpt("-bip9params=deployment:start:end", "Use given start/end times for specified BIP9 deployment (regtest-only)");
         strUsage += HelpMessageOpt("-segwitheight=<n>", "PQ prototype: enforce native witness from height n (regtest-only)");
+        strUsage += HelpMessageOpt("-legacyp2mrdeployment=<start>:<expiry>", "Regtest-only legacy P2MR voting in complete 20-block periods (exclusive expiry)");
+        strUsage += HelpMessageOpt("-signallegacyp2mr=<0|1>", "Vote in legacy P2MR regtest templates during voting (default 0)");
         strUsage += HelpMessageOpt("-legacyp2mrheight=<n>", "Enable legacy P2MR on a fresh regtest chain without witness (exclusive)");
         strUsage += HelpMessageOpt("-p2mrheight=<n>", "PQ prototype: enforce P2MR witness v2 rules from height n (regtest-only, requires -segwitheight)");
     }
@@ -1123,7 +1125,24 @@ bool AppInitParameterInteraction()
         fEnableReplacement = (std::find(vstrReplacementModes.begin(), vstrReplacementModes.end(), "fee") != vstrReplacementModes.end());
     }
 
-    if (IsArgSet("-legacyp2mrheight")) {
+    if (IsArgSet("-signallegacyp2mr") && (!IsArgSet("-legacyp2mrdeployment") ||
+            (GetArg("-signallegacyp2mr", "") != "0" && GetArg("-signallegacyp2mr", "") != "1")))
+        return InitError("-signallegacyp2mr requires a deployment and an explicit 0 or 1.");
+    if (IsArgSet("-legacyp2mrdeployment")) {
+        if (!chainparams.MineBlocksOnDemand() || IsArgSet("-segwitheight") ||
+            IsArgSet("-p2mrheight") || IsArgSet("-legacyp2mrheight"))
+            return InitError("-legacyp2mrdeployment requires exclusive regtest mode.");
+        std::vector<std::string> fields;
+        boost::split(fields, GetArg("-legacyp2mrdeployment", ""), boost::is_any_of(":"));
+        int32_t start, expiry;
+        const int never = std::numeric_limits<int>::max();
+        if (fields.size() != 2 || !ParseInt32(fields[0], &start) || !ParseInt32(fields[1], &expiry) ||
+            start < 1 || expiry <= start || expiry >= never - Consensus::LEGACY_PQ_DELAY ||
+            (expiry - start) % Consensus::LEGACY_PQ_WINDOW ||
+            (expiry - start) / Consensus::LEGACY_PQ_WINDOW > Consensus::LEGACY_PQ_MAX_WINDOWS)
+            return InitError("Invalid legacy P2MR deployment. Specify start:expiry with 1 to 100 complete 20-block windows.");
+        UpdateRegtestPQHeights(never, never, never, start, expiry);
+    } else if (IsArgSet("-legacyp2mrheight")) {
         if (!chainparams.MineBlocksOnDemand() || IsArgSet("-segwitheight") || IsArgSet("-p2mrheight"))
             return InitError("-legacyp2mrheight requires regtest without witness options.");
         const int never = std::numeric_limits<int>::max();
@@ -1217,7 +1236,7 @@ bool AppInitSanityChecks()
     ECC_Start();
     globalVerifyHandle.reset(new ECCVerifyHandle());
     if ((Params().GetConsensus(0).P2MRHeight != std::numeric_limits<int>::max() ||
-         Params().GetConsensus(0).LegacyP2MRHeight != std::numeric_limits<int>::max()) &&
+         Params().GetConsensus(0).HasLegacyP2MR()) &&
         !CheckP2MRBackends())
         return InitError("P2MR regtest requires K, S, F and H known answers and liboqs 0.12.0.");
 
@@ -1237,8 +1256,11 @@ static bool CheckPQProfile(const CChainParams& chain)
     const auto& rules = chain.GetConsensus(0);
     const auto dir = GetDataDir();
     const auto file = dir / "pq-profile";
-    const bool legacy = rules.LegacyP2MRHeight != std::numeric_limits<int>::max();
-    const std::string expected = legacy ?
+    const bool legacy = rules.HasLegacyP2MR();
+    const std::string expected = rules.LegacyP2MRStart ?
+        strprintf("regtest:%s:legacy-p2:KFS:18:legacy-v1:%d:%d:%d:%d:%d:%d", chain.GenesisBlock().GetHash().GetHex(),
+                  rules.LegacyP2MRStart, rules.LegacyP2MRExpiry, Consensus::LEGACY_PQ_MASK,
+                  Consensus::LEGACY_PQ_WINDOW, Consensus::LEGACY_PQ_THRESHOLD, Consensus::LEGACY_PQ_DELAY) : legacy ?
         strprintf("regtest:%s:legacy-p0:KFS:18:legacy-v1:%d", chain.GenesisBlock().GetHash().GetHex(), rules.LegacyP2MRHeight) :
         strprintf("regtest:%s:v0-dummy-only:P1:KFSH:spend-v1:pop-v1:%d:%d",
         chain.GenesisBlock().GetHash().GetHex(), rules.SegwitHeight, rules.P2MRHeight);
@@ -1694,7 +1716,7 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
 
     // Fixed-height regtest negotiates witness transport per connection.
     // Do not signal NODE_WITNESS to v1.14.9 or allocate an experimental bit.
-    if (chainparams.GetConsensus(0).LegacyP2MRHeight == std::numeric_limits<int>::max() &&
+    if (!chainparams.GetConsensus(0).HasLegacyP2MR() &&
         !(chainparams.MineBlocksOnDemand() &&
           chainparams.GetConsensus(0).SegwitHeight != std::numeric_limits<int>::max()) &&
         chainparams.GetConsensus(0).vDeployments[Consensus::DEPLOYMENT_SEGWIT].nTimeout != 0) {

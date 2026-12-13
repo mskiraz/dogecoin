@@ -156,7 +156,10 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     const int32_t nChainId = consensus.nAuxpowChainId;
     // FIXME: Active version bits after the always-auxpow fork!
     // const int32_t nVersion = ComputeBlockVersion(pindexPrev, consensus);
-    const int32_t nVersion = VERSIONBITS_LAST_OLD_BLOCK_VERSION;
+    int32_t nVersion = VERSIONBITS_LAST_OLD_BLOCK_VERSION;
+    if (consensus.LegacyP2MRStart && GetBoolArg("-signallegacyp2mr", false) &&
+        GetLegacyP2MRState(pindexPrev, consensus).status == "started")
+        nVersion |= Consensus::LEGACY_PQ_MASK;
     pblock->SetBaseVersion(nVersion, nChainId);
     // -regtest only: allow overriding block.nVersion with
     // -blockversion=N to test forking scenarios

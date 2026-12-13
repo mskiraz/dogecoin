@@ -1078,7 +1078,7 @@ UniValue gettxout(const JSONRPCRequest& request)
         const auto& params = Params().GetConsensus(pindex->nHeight + 1);
         const bool confirmed = (unsigned int)coins.nHeight != MEMPOOL_HEIGHT;
         if (confirmed) ret.pushKV("creationheight", (int)coins.nHeight);
-        const int activation = script.IsLegacyP2MR() ? params.LegacyP2MRHeight : params.P2MRHeight;
+        const int activation = script.IsLegacyP2MR() ? GetLegacyP2MRState(pindex, params).height : params.P2MRHeight;
         ret.pushKV("p2mrenforced", confirmed && activation != std::numeric_limits<int>::max() &&
                    (int)coins.nHeight >= activation);
     }
@@ -1269,11 +1269,29 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     softforks.push_back(SoftForkDesc("bip65", 4, tip, consensusParams));
     BIP9SoftForkDescPushBack(bip9_softforks, "csv", consensusParams, Consensus::DEPLOYMENT_CSV);
     const Consensus::Params& next = Params().GetConsensus(tip->nHeight + 1);
-    if (std::min(next.SegwitHeight, next.LegacyP2MRHeight) != std::numeric_limits<int>::max()) {
+    if (next.LegacyP2MRStart) {
+        const auto state = GetLegacyP2MRState(tip, next);
+        UniValue info(UniValue::VOBJ);
+        info.pushKV("status", state.status);
+        info.pushKV("candidateheight", tip->nHeight + 1);
+        info.pushKV("start", next.LegacyP2MRStart);
+        info.pushKV("expiry", next.LegacyP2MRExpiry);
+        info.pushKV("mask", Consensus::LEGACY_PQ_MASK);
+        info.pushKV("window", Consensus::LEGACY_PQ_WINDOW);
+        info.pushKV("threshold", Consensus::LEGACY_PQ_THRESHOLD);
+        info.pushKV("lockin", Consensus::LEGACY_PQ_DELAY);
+        if (state.windowStart) {
+            info.pushKV("windowstart", state.windowStart);
+            info.pushKV("votes", state.votes);
+        }
+        if (state.height != std::numeric_limits<int>::max()) info.pushKV("activationheight", state.height);
+        obj.pushKV("legacyp2mrdeployment", info);
+    }
+    if (next.HasLegacyP2MR() || next.SegwitHeight != std::numeric_limits<int>::max()) {
         UniValue rules(UniValue::VOBJ);
         rules.pushKV("segwit", IsWitnessEnabled(tip, next));
         rules.pushKV("p2mr", IsP2MREnabled(tip, next));
-        if (next.LegacyP2MRHeight != std::numeric_limits<int>::max())
+        if (next.HasLegacyP2MR())
             rules.pushKV("legacy_p2mr", IsLegacyP2MREnabled(tip, next));
         obj.pushKV("nextblockrules", rules);
     } else {

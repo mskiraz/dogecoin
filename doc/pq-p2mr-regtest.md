@@ -1,5 +1,25 @@
 # DogePQ P2MR regtest prototype — tests and measurements
 
+## Legacy P2 signaling on pq-legacy-p2mr
+
+Use a fresh regtest directory per deployment. Start both validators with
+\`-legacyp2mrdeployment=40:80\` and add \`-signallegacyp2mr=1\` only to voting
+miners. Never combine this option with fixed heights. Start and exclusive
+expiry must span 1–100 complete periods of 20 blocks. Only a voting miner
+sets base-version mask \`0x20\` by default during the voting periods. The
+explicit regtest block version override takes precedence.
+
+Check \`getblockchaininfo.legacyp2mrdeployment\` for the next candidate.
+The first completed period with at least 15 signals locks in for 10 blocks.
+For this example H is 70 or 90. If both periods miss, the deployment fails.
+Reorganizations can change H or remove it. Wait for
+\`nextblockrules.legacy_p2mr\` before funding, then check \`gettxout.p2mrenforced\`.
+These are private test parameters. No public activation is configured.
+
+Run \`P2MR_LEGACY_SIGNALING=1 python3 qa/rpc-tests/p2mr-legacy.py --srcdir="$PWD/src"\`
+in the same environment as P1. This also tests local Scrypt submissions via
+both AuxPoW RPCs, expiry, alternate histories, restart and reindex.
+
 ## Legacy P1 on pq-legacy-p2mr
 
 Run `qa/rpc-tests/p2mr-legacy.py` with the prototype as DOGECOIND and an unmodified v1.14.9 binary as DOGECOIND_LEGACY. The Docker runner includes it. Use fresh regtest data and `-legacyp2mrheight=90` alone. The two witness height options conflict with this mode. No public activation or opcode assignment exists.

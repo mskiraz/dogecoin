@@ -383,7 +383,8 @@ int64_t GetTransactionSigOpCost(const CTransaction& tx, const CCoinsViewCache& i
  * instead of being performed inline.
  */
 bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsViewCache &view, bool fScriptChecks,
-                 unsigned int flags, bool cacheStore, PrecomputedTransactionData& txdata, std::vector<CScriptCheck> *pvChecks = NULL);
+                 unsigned int flags, bool cacheStore, PrecomputedTransactionData& txdata, std::vector<CScriptCheck> *pvChecks = NULL,
+                 int legacyHeight = std::numeric_limits<int>::max());
 
 /** Apply the effects of this transaction on the UTXO set represented by view */
 void UpdateCoins(const CTransaction& tx, CCoinsViewCache& inputs, int nHeight);
@@ -521,6 +522,13 @@ bool TestBlockValidity(CValidationState& state, const CChainParams& chainparams,
 bool IsWitnessEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params);
 
 /** PQ prototype: check whether P2MR witness v2 rules apply to the block after pindexPrev. */
+struct LegacyP2MRState {
+    std::string status = "disabled";
+    int height = std::numeric_limits<int>::max();
+    int windowStart = 0;
+    int votes = 0;
+};
+LegacyP2MRState GetLegacyP2MRState(const CBlockIndex* parent, const Consensus::Params& params);
 bool IsLegacyP2MREnabled(const CBlockIndex* parent, const Consensus::Params& params);
 bool IsP2MREnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params);
 // Policy only. Caller holds cs_main.

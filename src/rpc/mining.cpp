@@ -608,6 +608,9 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
 
     const bool witnessActive = IsWitnessEnabled(pindexPrev, consensusParams);
     const bool fPreSegWit = !witnessActive || !fSupportsSegwit;
+    const auto legacy = GetLegacyP2MRState(pindexPrev, consensusParams);
+    const bool legacyActive = legacy.status == "active";
+    const bool pqActive = legacyActive || IsP2MREnabled(pindexPrev, consensusParams);
 
     UniValue aCaps(UniValue::VARR); aCaps.push_back("proposal");
 
@@ -644,7 +647,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
             nTxSigOps /= WITNESS_SCALE_FACTOR;
         }
         entry.pushKV("sigops", nTxSigOps);
-        if (IsP2MREnabled(pindexPrev, consensusParams) || IsLegacyP2MREnabled(pindexPrev, consensusParams))
+        if (pqActive)
             entry.pushKV("p2mrcost", pblocktemplate->vTxP2MRCost[index_in_template]);
         entry.pushKV("weight", GetTransactionWeight(tx));
 
@@ -714,8 +717,12 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
         }
     }
     result.pushKV("version", pblock->nVersion);
-    if (IsP2MREnabled(pindexPrev, consensusParams) || IsLegacyP2MREnabled(pindexPrev, consensusParams)) {
-        aRules.push_back(IsLegacyP2MREnabled(pindexPrev, consensusParams) ? "legacy_p2mr" : "p2mr");
+    if (consensusParams.LegacyP2MRStart) {
+        result.pushKV("legacyp2mrstate", legacy.status);
+        result.pushKV("legacyp2mrmask", Consensus::LEGACY_PQ_MASK);
+    }
+    if (pqActive) {
+        aRules.push_back(legacyActive ? "legacy_p2mr" : "p2mr");
         result.pushKV("p2mrcostlimit", MAX_P2MR_BLOCK_COST);
         result.pushKV("p2mrtxcostlimit", MAX_P2MR_TX_COST);
     }

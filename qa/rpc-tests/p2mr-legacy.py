@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Legacy P1. Two strict peers and an unmodified v1.14.9 observer, no witness."""
+"""Legacy P1 fixed height or P2 voting. Two strict peers and an unmodified v1.14.9 observer, no witness."""
 import os
 import subprocess
 
@@ -18,18 +18,113 @@ class LegacyP2MR(BitcoinTestFramework):
         super().__init__()
         self.num_nodes = 3
         self.setup_clean_chain = True
-        self.node_args = ["-legacyp2mrheight=90", "-acceptnonstdtxn=0", "-txindex"]
+        self.voting = os.getenv("P2MR_LEGACY_SIGNALING") == "1"
+        profile = "-legacyp2mrdeployment=40:80" if self.voting else "-legacyp2mrheight=90"
+        self.node_args = [profile, "-acceptnonstdtxn=0", "-txindex"]
 
     def setup_network(self):
-        self.nodes = [start_node(i, self.options.tmpdir, self.node_args) for i in range(2)]
+        vote = ["-signallegacyp2mr=1"] if self.voting else []
+        self.nodes = [start_node(0, self.options.tmpdir, self.node_args + vote),
+                      start_node(1, self.options.tmpdir, self.node_args)]
         self.nodes.append(start_node(2, self.options.tmpdir, [], binary=os.environ["DOGECOIND_LEGACY"]))
         for i in (1, 2):
             connect_nodes(self.nodes[i], 0)
         self.is_network_split = False
 
+    def check_state(self, status, candidate, first=None, votes=None, activation=None):
+        sync_blocks(self.nodes)
+        for i, node in enumerate(self.nodes[:2]):
+            info = node.getblockchaininfo()
+            state = info["legacyp2mrdeployment"]
+            assert_equal((state["status"], state["candidateheight"], state.get("windowstart"),
+                          state.get("votes"), state.get("activationheight")),
+                         (status, candidate, first, votes, activation))
+            assert_equal(info["nextblockrules"]["legacy_p2mr"], status == "active")
+            tpl = node.getblocktemplate({"rules": []})
+            assert_equal(tpl["legacyp2mrstate"], status)
+            assert_equal(tpl["legacyp2mrmask"], 32)
+            assert_equal(tpl["version"] & 255, 36 if i == 0 and status == "started" else 4)
+            assert_equal("legacy_p2mr" in tpl["rules"], status == "active")
+
+    def aux_vote(self, legacy_rpc):
+        from test_framework import scrypt_auxpow
+        n = self.nodes[0]
+        job = n.getauxblock() if legacy_rpc else n.createauxblock(n.getnewaddress())
+        assert_equal(job["chainid"], 98)
+        proof = scrypt_auxpow.computeAuxpowWithChainId(
+            job["hash"], scrypt_auxpow.reverseHex(job["target"]), "98", True)
+        submit = n.getauxblock if legacy_rpc else n.submitauxblock
+        assert_equal(submit(job["hash"], proof), True)
+        assert_equal(n.getbestblockhash(), job["hash"])
+        assert_equal(n.getblock(job["hash"])["version"], (98 << 16) | 256 | 36)
+        return job["hash"]
+
+    def vote(self):
+        n, peer = self.nodes[:2]
+        n.generate(38)
+        self.check_state("defined", 39)
+        n.generate(1)
+        self.check_state("started", 40, 40, 0)
+        first = self.aux_vote(True)
+        n.generate(13)
+        self.check_state("started", 54, 40, 14)
+        peer.generate(6)
+        self.check_state("started", 60, 60, 0)
+        last = self.aux_vote(False)
+        n.generate(14)
+        self.check_state("started", 75, 60, 15)
+        peer.generate(5)
+        self.check_state("locked_in", 80, 60, 15, 90)
+        n.generate(9)
+        self.check_state("locked_in", 89, 60, 15, 90)
+        for h in (first, last):
+            assert_equal(n.getblock(h)["version"] & 255, 36)
+        assert_equal(n.getblock(n.getblockhash(80))["version"] & 255, 4)
+
+    def fork_test(self, tip, raw):
+        # Restart without a miner preference and build a silent alternate branch.
+        stop_node(self.nodes[0], 0)
+        n = self.nodes[0] = start_node(0, self.options.tmpdir, self.node_args + ["-connect=0"])
+        assert_equal(n.getblockchaininfo()["legacyp2mrdeployment"]["activationheight"], 90)
+        fork = n.getblockhash(60)
+        n.invalidateblock(fork)
+        assert_equal(n.getblockcount(), 59)
+        assert_equal(n.getrawmempool(), [])
+        assert_equal(n.getblockchaininfo()["legacyp2mrdeployment"]["status"], "started")
+        n.generate(20)
+        failed = n.getblockchaininfo()["legacyp2mrdeployment"]
+        assert_equal((failed["status"], failed["votes"]), ("failed", 0))
+        assert "activationheight" not in failed
+        n.generate(11)
+        assert_equal(n.getblockchaininfo()["legacyp2mrdeployment"]["status"], "failed")
+        assert_raises_jsonrpc(-8, "P2MR funding", n.signrawtransaction, raw)
+        n.reconsiderblock(fork)
+        assert_equal(n.getbestblockhash(), tip)
+        assert_equal(n.getblockchaininfo()["legacyp2mrdeployment"]["status"], "active")
+        # The same parameters can yield an earlier H on a different history.
+        stop_node(n, 0)
+        n = self.nodes[0] = start_node(0, self.options.tmpdir, self.node_args +
+                                       ["-connect=0", "-signallegacyp2mr=1"])
+        first = n.getblockhash(40)
+        n.invalidateblock(first)
+        n.generate(29)
+        early = n.getblockchaininfo()["legacyp2mrdeployment"]
+        assert_equal((early["status"], early["votes"], early["activationheight"]), ("locked_in", 20, 70))
+        n.generate(1)
+        assert_equal(n.getblockchaininfo()["nextblockrules"]["legacy_p2mr"], True)
+        n.generate(12)
+        assert_equal(n.getblockchaininfo()["legacyp2mrdeployment"]["activationheight"], 70)
+        n.reconsiderblock(first)
+        assert_equal(n.getbestblockhash(), tip)
+        assert_equal(n.getblockchaininfo()["legacyp2mrdeployment"]["activationheight"], 90)
+        print("Deployment threshold, expiry, restart and branch restoration passed")
+
     def run_test(self):
         n, peer, old = self.nodes
-        n.generate(88)
+        if self.voting:
+            self.vote()
+        else:
+            n.generate(88)
         sync_blocks(self.nodes)
         genesis = bytes.fromhex(n.getblockhash(0))[::-1]
         dest = bytes.fromhex(n.validateaddress(n.getnewaddress())["scriptPubKey"])
@@ -59,6 +154,8 @@ class LegacyP2MR(BitcoinTestFramework):
         sync_blocks(self.nodes)
         assert_equal(n.getblockchaininfo()["nextblockrules"],
                      {"segwit": False, "p2mr": False, "legacy_p2mr": True})
+        if self.voting:
+            self.check_state("active", 90, 60, 15, 90)
         original = fund.vout[0].scriptPubKey
         fund.vout[0].scriptPubKey = output(bytes(32))
         assert_raises_jsonrpc(-8, "P2MR funding", n.signrawtransaction, fund.serialize().hex())
@@ -161,14 +258,28 @@ class LegacyP2MR(BitcoinTestFramework):
         n.reconsiderblock(block90)
         assert_equal(n.getbestblockhash(), tip)
         stop_node(peer, 1)
-        for args in (["-legacyp2mrheight=89"], self.node_args + ["-segwitheight=70"]):
+        invalid = [(["-legacyp2mrheight=89"], b"profile mismatch")]
+        if self.voting:
+            invalid += [(["-legacyp2mrdeployment=40:100"], b"profile mismatch"),
+                        (["-signallegacyp2mr=1"], b"requires a deployment"),
+                        (self.node_args + ["-signallegacyp2mr=2"], b"explicit 0 or 1")]
+            invalid += [(self.node_args + [arg], b"exclusive regtest") for arg in
+                        ("-segwitheight=70", "-p2mrheight=80", "-legacyp2mrheight=90")]
+            invalid += [(["-legacyp2mrdeployment=" + v], b"Invalid legacy") for v in
+                        ("0:20", "40:40", "40:61", "1:2021", "x:80", "2147483626:2147483646")]
+        else:
+            invalid.append((self.node_args + ["-segwitheight=70"], b"without witness"))
+        for args, error in invalid:
             result = subprocess.run([os.environ["DOGECOIND"], "-datadir=" + os.path.join(self.options.tmpdir, "node1")]
                                     + args, capture_output=True, timeout=15)
-            assert result.returncode and (b"profile mismatch" in result.stderr or b"without witness" in result.stderr)
+            assert result.returncode and error in result.stderr, (args, result.stderr)
         self.nodes[1] = start_node(1, self.options.tmpdir, self.node_args + ["-reindex"])
         connect_nodes(self.nodes[1], 0)
         sync_blocks(self.nodes)
         assert_equal(self.nodes[1].getbestblockhash(), tip)
+        if self.voting:
+            assert_equal(self.nodes[1].getblockchaininfo()["legacyp2mrdeployment"]["status"], "active")
+            self.fork_test(tip, raw)
         print("11 legacy spends, strict relay, block checks, legacy peer, restart and reindex passed")
 
 
