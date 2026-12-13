@@ -33,6 +33,7 @@ export DOGECOIND_ALT="$PQ_TMP/alternate"
 export DOGECOIND="$PWD/dogecoind"
 cd ../qa/rpc-tests
 python3 -B -u p2mr-budget.py --srcdir="$PWD/../../src"
+P2MR_LEGACY_BUDGET=1 python3 -B -u p2mr-budget.py --srcdir="$PWD/../../src"
 if [[ -n "${DOGECOIND_LEGACY:-}" ]]; then
     python3 -B -u p2mr-pq.py --srcdir="$PWD/../../src"
 fi

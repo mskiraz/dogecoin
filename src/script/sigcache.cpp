@@ -7,6 +7,7 @@
 #include "script/pqverify.h"
 
 #include "memusage.h"
+#include "hash.h"
 #include "pubkey.h"
 #include "random.h"
 #include "uint256.h"
@@ -64,6 +65,17 @@ public:
         CSHA256().Write(nonce.begin(), 32).Write(hash.begin(), 32).Write(&pubkey[0], pubkey.size()).Write(&vchSig[0], vchSig.size()).Finalize(entry.begin());
     }
 
+    uint256 LegacyPQEntry(unsigned char suite, const std::vector<unsigned char>& pubkey,
+                          const std::vector<unsigned char>& sig, const uint256& msg) const
+    {
+        // The byte after nonce and digest cannot be an ECDSA public-key prefix.
+        // Vector serialization length-prefixes both variable fields.
+        CHashWriter hash(SER_GETHASH, 0);
+        hash << nonce << msg << (unsigned char)0xff << std::string("DogePQ/LegacyCache/v1")
+             << suite << pubkey << sig;
+        return hash.GetHash();
+    }
+
     bool
     Get(const uint256& entry, const bool erase)
     {
@@ -117,6 +129,16 @@ bool CachingTransactionSignatureChecker::VerifySignature(const std::vector<unsig
 
 bool CachingTransactionSignatureChecker::CheckP2MRSignature(unsigned char suite, const std::vector<unsigned char>& pubkey, const std::vector<unsigned char>& sig, const uint256& msg) const
 {
-    // PQ prototype: no signature cache for P2MR yet.
+    if (!legacyP2MR) return VerifyP2MRUncached(suite, pubkey, sig, msg);
+    uint256 entry = signatureCache.LegacyPQEntry(suite, pubkey, sig, msg);
+    if (signatureCache.Get(entry, !store)) return true;
+    if (!VerifyP2MRUncached(suite, pubkey, sig, msg)) return false;
+    if (store) signatureCache.Set(entry);
+    return true;
+}
+
+bool CachingTransactionSignatureChecker::VerifyP2MRUncached(unsigned char suite, const std::vector<unsigned char>& pubkey,
+                                                            const std::vector<unsigned char>& sig, const uint256& msg) const
+{
     return PQVerifySignature(suite, pubkey, sig, msg);
 }

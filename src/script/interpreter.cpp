@@ -1347,14 +1347,16 @@ bool GetP2MRInputCost(const CScriptWitness& witness, int64_t& cost, ScriptError*
     return set_success(serror);
 }
 
-// Legacy P0: 18 minimal pushes, full chunks before a final short chunk,
+// Legacy P1: 18 minimal pushes, full chunks before a final short chunk,
 // followed only by empty pushes. Data lengths are intrinsic to the leaf.
 bool DecodeLegacyP2MR(const CScript& scriptSig, CScriptWitness& decoded, ScriptError* serror)
 {
     decoded.stack.clear();
-    if (scriptSig.size() > MAX_SCRIPT_SIZE) return set_error(serror, SCRIPT_ERR_SCRIPT_SIZE);
+    // Largest canonical envelope: KFS, stateless S, depth eight.
+    if (scriptSig.size() > 9407) return set_error(serror, SCRIPT_ERR_SCRIPT_SIZE);
     auto pc = scriptSig.begin();
     bytes_t data;
+    data.reserve(scriptSig.size());
     bool ended = false;
     for (int i = 0; i < 18; ++i) {
         opcodetype op;
@@ -1379,6 +1381,8 @@ bool DecodeLegacyP2MR(const CScript& scriptSig, CScriptWitness& decoded, ScriptE
     size_t pos = endBody;
     for (size_t i = 0; i < data[body]; ++i) {
         const unsigned char suite = data[body + 1 + 33 * i];
+        if (i && suite <= data[body + 1 + 33 * (i - 1)])
+            return set_error(serror, SCRIPT_ERR_P2MR_SUITE);
         size_t pk = 0, sig = 0;
         if (suite == P2MR_SUITE_SECP256K1) { pk = 33; sig = 64; }
         else if (suite == P2MR_SUITE_FALCON) { pk = 1793; sig = 1280; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Legacy P0. Two strict peers and an unmodified v1.14.9 observer, no witness."""
+"""Legacy P1. Two strict peers and an unmodified v1.14.9 observer, no witness."""
 import os
 import subprocess
 
@@ -7,26 +7,10 @@ from test_framework.blocktools import create_block, create_coinbase
 from test_framework.mininode import CTransaction, CTxIn, CTxOut, COutPoint, COIN
 from test_framework.p2mr import (K1Key, FalconKey, ShrincsKey, Leaf, T, branch,
                                  spend_digest, witness_for)
-from test_framework.script import CScript
+from test_framework.p2mr_legacy import envelope, output
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (assert_equal, assert_raises_jsonrpc, start_node,
                                  connect_nodes, stop_node, sync_blocks, sync_mempools)
-
-
-def output(root):
-    return b"\x20" + root + b"\xb9\x75" + b"\x6d" * 9 + b"\x51"
-
-
-def envelope(payload):
-    chunks = [payload[i:i+520] for i in range(0, len(payload), 520)]
-    assert len(chunks) <= 18
-    def minimal(chunk):
-        if len(chunk) == 1 and 1 <= chunk[0] <= 16:
-            return bytes([0x50 + chunk[0]])
-        if chunk == b"\x81":
-            return b"\x4f"
-        return bytes(CScript([chunk]))
-    return b"".join(minimal(c) for c in chunks) + bytes(18 - len(chunks))
 
 
 class LegacyP2MR(BitcoinTestFramework):
@@ -138,10 +122,13 @@ class LegacyP2MR(BitcoinTestFramework):
             end = 2 + len(path) * 32 + len(leaf.body)
             for suite in name:
                 end = len(payload) if suite == "S" else end + {"K": 97, "F": 3073}[suite]
-                corrupted = bytearray(payload)
-                corrupted[end - 1] ^= 1
-                tx.vin[0].scriptSig = envelope(bytes(corrupted))
-                assert_raises_jsonrpc(-26, "P2MR signature", n.sendrawtransaction, tx.serialize().hex())
+                # Alter two distinct bytes inside the signature, preserving
+                # the indicator and encoded length in both SHRINCS modes.
+                for offset in (1, 32):
+                    corrupted = bytearray(payload)
+                    corrupted[end - offset] ^= 1
+                    tx.vin[0].scriptSig = envelope(bytes(corrupted))
+                    assert_raises_jsonrpc(-26, "P2MR signature", n.sendrawtransaction, tx.serialize().hex())
             if i == 1:
                 assert proposal(tx) is not None
             if path:
@@ -150,6 +137,11 @@ class LegacyP2MR(BitcoinTestFramework):
                 assert_raises_jsonrpc(-26, "P2MR Merkle", n.sendrawtransaction, tx.serialize().hex())
             tx.vin[0].scriptSig = good
             if i == 1:
+                assert_equal(proposal(tx), None)
+                # A warm positive cache must never authorize a changed output.
+                tx.vout[0].nValue -= 1
+                assert proposal(tx) is not None
+                tx.vout[0].nValue += 1
                 assert_equal(proposal(tx), None)
             txid = n.sendrawtransaction(tx.serialize().hex())
             units = {"K": 50, "F": 125, "S": 200 if stateful else 750}

@@ -7,6 +7,7 @@ from test_framework.blocktools import create_block, create_coinbase, add_witness
 from test_framework.mininode import CTransaction, CTxIn, CTxInWitness, CTxOut, COutPoint, COIN, FromHex
 from test_framework.p2mr import K1Key, Leaf, p2mr_script, witness_for, T, V, compact_size
 from test_framework.test_framework import BitcoinTestFramework
+from test_framework.p2mr_legacy import envelope, output
 from test_framework.util import (assert_equal, assert_raises_jsonrpc, start_node, connect_nodes, sync_blocks)
 
 
@@ -17,9 +18,14 @@ class BudgetTest(BitcoinTestFramework):
         self.setup_clean_chain = True
 
     def setup_network(self):
-        args = ["-segwitheight=70", "-p2mrheight=80"]
+        self.legacy = os.getenv("P2MR_LEGACY_BUDGET") == "1"
+        # A 4,000-input legacy block exceeds default mining policy (750 kB).
+        # Leave room for the extra input so the PQ counter is the binding limit.
+        args = (["-legacyp2mrheight=80", "-acceptnonstdtxn=0", "-blockmaxsize=990000", "-blockprioritysize=0"]
+                if self.legacy else ["-segwitheight=70", "-p2mrheight=80"])
+        peer_args = args + (["-maxsigcachesize=0"] if self.legacy else [])
         self.nodes = [start_node(0, self.options.tmpdir, args),
-                      start_node(1, self.options.tmpdir, args, binary=os.getenv("DOGECOIND_ALT", os.environ["DOGECOIND"]))]
+                      start_node(1, self.options.tmpdir, peer_args, binary=os.getenv("DOGECOIND_ALT", os.environ["DOGECOIND"]))]
         connect_nodes(self.nodes[1], 0)
         self.is_network_split = False
 
@@ -28,7 +34,9 @@ class BudgetTest(BitcoinTestFramework):
         node.generate(79)
         sync_blocks(self.nodes)
         leaf = Leaf([K1Key()])
-        script = p2mr_script(leaf.hash)
+        if self.legacy:
+            leaf.hash = T("DogePQ/LegacyLeaf/v1", leaf.hash)
+        script = output(leaf.hash) if self.legacy else p2mr_script(leaf.hash)
         genesis = bytes.fromhex(node.getblockhash(0))[::-1]
         dest = bytes.fromhex(node.validateaddress(node.getnewaddress())["scriptPubKey"])
         batches = []
@@ -46,20 +54,30 @@ class BudgetTest(BitcoinTestFramework):
         def signed(coins):
             tx = CTransaction()
             tx.vin = [CTxIn(COutPoint(h, i), b"", 0xffffffff) for h, i in coins]
-            tx.vout = [CTxOut(len(coins) * COIN - COIN // 2, dest)]
+            # The 77 kB legacy spends must also clear the miner fee floor.
+            # Give the one-input overflow transaction a lower fee rate.
+            fee = COIN // 2
+            if self.legacy:
+                fee = COIN if len(coins) >= 400 else COIN // 400
+            tx.vout = [CTxOut(len(coins) * COIN - fee, dest)]
             base = genesis + struct.pack("<I", tx.nVersion) + compact_size(len(coins))
             base += b"".join(i.prevout.serialize() + struct.pack("<Q", COIN) + V(script)
                              + struct.pack("<I", i.nSequence) for i in tx.vin)
             base += b"\x01" + tx.vout[0].serialize() + struct.pack("<I", tx.nLockTime)
             for index in range(len(coins)):
                 d = T("DogePQ/Spend/v1", base + struct.pack("<I", index) + leaf.hash * 2 + b"\x01")
+                if self.legacy:
+                    stack = witness_for(leaf, [], T("DogePQ/LegacySpend/v1", d))
+                    payload = bytes([0]) + stack[-1] + stack[-2] + b"".join(stack[:-2])
+                    tx.vin[index].scriptSig = envelope(payload)
+                    continue
                 witness = CTxInWitness()
                 witness.scriptWitness.stack = witness_for(leaf, [], d)
                 tx.wit.vtxinwit.append(witness)
             tx.rehash()
             return tx
 
-        # Cross the activation boundary with a still-unconfirmed v2 parent.
+        # Cross the activation boundary with a still-unconfirmed P2MR parent.
         # Evict funding and descendants when the candidate height falls below H.
         boundary = node.getbestblockhash()
         child = node.sendrawtransaction(signed(batches[-1]).serialize_with_witness().hex())
@@ -84,11 +102,16 @@ class BudgetTest(BitcoinTestFramework):
         # A real legacy payment must fit alongside the full PQ allowance.
         legacy_id = node.sendtoaddress(node.getnewaddress(), 5)
         legacy = FromHex(CTransaction(), node.getrawtransaction(legacy_id))
-        template = node.getblocktemplate({"rules": ["segwit", "p2mr"]})
+        template = node.getblocktemplate({"rules": [] if self.legacy else ["segwit", "p2mr"]})
+        assert_equal(template["p2mrtxcostlimit"], 20000)
+        assert_equal(template["p2mrcostlimit"], 200000)
+        assert_equal("legacy_p2mr" in template["rules"], self.legacy)
         costs = [t["p2mrcost"] for t in template["transactions"] if t["txid"] != legacy_id]
         assert_equal([t["p2mrcost"] for t in template["transactions"] if t["txid"] == legacy_id], [0])
         assert_equal(sum(costs) <= 200000, True)
         assert_equal(len(costs), 10)
+        if self.legacy:
+            assert_equal(costs, [20000] * 10)
 
         def proposal(items):
             block = create_block(int(node.getbestblockhash(), 16), create_coinbase(template["height"]),
@@ -96,13 +119,26 @@ class BudgetTest(BitcoinTestFramework):
             block.nBits = int(template["bits"], 16)
             block.vtx.append(legacy)
             block.vtx.extend(items)
-            add_witness_commitment(block)
+            if self.legacy:
+                block.hashMerkleRoot = block.calc_merkle_root()
+                block.rehash()
+                assert len(block.serialize()) < 990000
+            else:
+                add_witness_commitment(block)
             return node.getblocktemplate({"mode": "proposal", "data": block.serialize(True).hex()})
 
         assert_equal(proposal([over]), "bad-txns-p2mr-cost")
         assert_equal(proposal(txs[:-1]), None)
         assert_equal(proposal(txs), "bad-blk-p2mr-cost")
-        node.generate(2)
+        if self.legacy:
+            # Repeat the boundary checks after validating the same signatures.
+            assert_equal(proposal(txs[:-1]), None)
+            assert_equal(proposal(txs), "bad-blk-p2mr-cost")
+        node.generate(1)
+        assert_equal(len(node.getrawmempool()), 1)
+        if self.legacy:
+            assert_equal(node.getrawmempool(), [txs[-1].hash])
+        node.generate(1)
         sync_blocks(self.nodes)
         assert_equal(node.getrawmempool(), [])
         assert_equal(node.getbestblockhash(), self.nodes[1].getbestblockhash())

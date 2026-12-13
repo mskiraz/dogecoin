@@ -167,6 +167,112 @@ const unsigned int BLOCK_FLAGS = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SC
 
 BOOST_FIXTURE_TEST_SUITE(p2mr_tests, BasicTestingSetup)
 
+BOOST_AUTO_TEST_CASE(legacy_positive_signature_cache)
+{
+    struct CountingChecker : CachingTransactionSignatureChecker {
+        using CachingTransactionSignatureChecker::CachingTransactionSignatureChecker;
+        mutable int calls = 0;
+        bool VerifyP2MRUncached(unsigned char suite, const bytes_t& pk, const bytes_t& sig, const uint256& msg) const override
+        {
+            ++calls;
+            return CachingTransactionSignatureChecker::VerifyP2MRUncached(suite, pk, sig, msg);
+        }
+    };
+    CTransaction tx;
+    PrecomputedTransactionData pre(tx);
+    CountingChecker mempool(&tx, 0, 0, true, pre, true);
+    CountingChecker block(&tx, 0, 0, false, pre, true);
+    CountingChecker witness(&tx, 0, 0, true, pre);
+    K1Signer key;
+    const uint256 msg = uint256S("42");
+    const bytes_t sig = key.Sign(msg);
+    BOOST_REQUIRE(mempool.CheckP2MRSignature(key.suite, key.pk, sig, msg));
+    BOOST_REQUIRE(mempool.CheckP2MRSignature(key.suite, key.pk, sig, msg));
+    BOOST_CHECK_EQUAL(mempool.calls, 1);
+    BOOST_REQUIRE(block.CheckP2MRSignature(key.suite, key.pk, sig, msg));
+    BOOST_CHECK_EQUAL(block.calls, 0);
+    BOOST_REQUIRE(witness.CheckP2MRSignature(key.suite, key.pk, sig, msg));
+    BOOST_CHECK_EQUAL(witness.calls, 1);
+    bytes_t bad = sig;
+    bad.back() ^= 1;
+    for (int i = 0; i < 2; ++i)
+        BOOST_CHECK(!mempool.CheckP2MRSignature(key.suite, key.pk, bad, msg));
+    BOOST_CHECK(!mempool.CheckP2MRSignature(key.suite, key.pk, sig, uint256S("43")));
+    BOOST_CHECK(!mempool.CheckP2MRSignature(key.suite, K1Signer().pk, sig, msg));
+    BOOST_CHECK(!mempool.CheckP2MRSignature(P2MR_SUITE_SHRINCS, key.pk, sig, msg));
+    BOOST_CHECK_EQUAL(mempool.calls, 6);
+
+    const uint256 other = uint256S("44");
+    const bytes_t otherSig = key.Sign(other);
+    BOOST_REQUIRE(block.CheckP2MRSignature(key.suite, key.pk, otherSig, other));
+    BOOST_REQUIRE(mempool.CheckP2MRSignature(key.suite, key.pk, otherSig, other));
+    BOOST_CHECK_EQUAL(block.calls, 1);
+    BOOST_CHECK_EQUAL(mempool.calls, 7); // A non-storing miss never populates the cache.
+}
+
+BOOST_AUTO_TEST_CASE(legacy_canonical_envelope)
+{
+    const unsigned char K = P2MR_SUITE_SECP256K1;
+    bytes_t body(34, 0);
+    body[0] = 1;
+    body[1] = K;
+    bytes_t payload = {0, P2MR_CONTROL_BYTE};
+    payload.insert(payload.end(), body.begin(), body.end());
+    payload.resize(payload.size() + 33 + 64, 42);
+    auto pack = [](const bytes_t& value) {
+        CScript ss;
+        unsigned int n = 0;
+        for (size_t i = 0; i < value.size(); i += 520, ++n)
+            ss << bytes_t(value.begin() + i, value.begin() + std::min(value.size(), i + 520));
+        while (n++ < 18) ss << OP_0;
+        return ss;
+    };
+    CScriptWitness stack;
+    ScriptError err;
+    int64_t cost;
+    CScript ss = pack(payload);
+    BOOST_REQUIRE(DecodeLegacyP2MR(ss, stack, &err));
+    BOOST_REQUIRE(GetP2MRInputCost(stack, cost, &err));
+    BOOST_CHECK_EQUAL(cost, 50);
+    BOOST_CHECK_EQUAL(ss.size(), 152);
+    CScript split;
+    split << bytes_t(payload.begin(), payload.begin() + 80) << bytes_t(payload.begin() + 80, payload.end());
+    for (int i = 0; i < 16; ++i) split << OP_0;
+    BOOST_CHECK(!DecodeLegacyP2MR(split, stack, &err));
+    CScript alternate = ss;
+    alternate.pop_back();
+    alternate << OP_PUSHDATA1 << OP_0;
+    BOOST_CHECK(!DecodeLegacyP2MR(alternate, stack, &err));
+    ss.back() = OP_1;
+    BOOST_CHECK(!DecodeLegacyP2MR(ss, stack, &err));
+    ss.back() = OP_NOP;
+    BOOST_CHECK(!DecodeLegacyP2MR(ss, stack, &err));
+    for (unsigned char id : {K, P2MR_SUITE_FALCON, P2MR_SUITE_SLHDSA}) {
+        bytes_t invalid = {0, P2MR_CONTROL_BYTE, 2, id};
+        invalid.resize(36, 0);
+        invalid.push_back(K);
+        invalid.resize(69 + (id == K ? 97 : 3073) + 97, 0);
+        BOOST_CHECK(!DecodeLegacyP2MR(pack(invalid), stack, &err));
+    }
+    bytes_t max = {8, P2MR_CONTROL_BYTE};
+    max.resize(258, 0);
+    max.push_back(3);
+    for (unsigned char suite : {K, P2MR_SUITE_FALCON, P2MR_SUITE_SHRINCS}) {
+        max.push_back(suite);
+        max.resize(max.size() + 32, 0);
+    }
+    max.resize(max.size() + 97 + 3073 + 48, 42);
+    max.push_back(255);
+    max.resize(max.size() + 5776, 42);
+    BOOST_REQUIRE_EQUAL(pack(max).size(), 9407);
+    BOOST_REQUIRE(DecodeLegacyP2MR(pack(max), stack, &err));
+    BOOST_REQUIRE(GetP2MRInputCost(stack, cost, &err));
+    BOOST_CHECK_EQUAL(cost, 925);
+    max.push_back(0);
+    BOOST_CHECK(!DecodeLegacyP2MR(pack(max), stack, &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_SCRIPT_SIZE);
+}
+
 // DIP Appendix B.3: the C++ helpers must reproduce the published vectors.
 BOOST_AUTO_TEST_CASE(p2mr_cost_bounds)
 {

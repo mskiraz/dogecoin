@@ -1,12 +1,16 @@
 # DogePQ P2MR regtest prototype — tests and measurements
 
-## Legacy P0 on pq-legacy-p2mr
+## Legacy P1 on pq-legacy-p2mr
 
 Run `qa/rpc-tests/p2mr-legacy.py` with the prototype as DOGECOIND and an unmodified v1.14.9 binary as DOGECOIND_LEGACY. The Docker runner includes it. Use fresh regtest data and `-legacyp2mrheight=90` alone. The two witness height options conflict with this mode. No public activation or opcode assignment exists.
 
 The exact output is PUSH32 R, NOP10, DROP, nine 2DROP instructions and OP_1. Never fund it outside the experiment. Legacy nodes accept the stack cleanup without verifying any PQ signature. The new profile requires exactly eighteen minimal pushes carrying depth, control, path, body and ordered key/signature pairs. Only K/F/S are allowed. Both the leaf and signature digest have an additional legacy domain tag. The internal decoded stack never goes on the wire as witness.
 
 The test covers seven policies with eleven signed spends, two strict nodes, one unchanged observer, scriptSig and block checks, template costs, reindex and reorganization. The wallet only signs funding. Test keys and authorization data come from the Python harness.
+
+P1 retains the legacy P0 wire format and data-directory identifier. It rejects envelopes above the derived 9,407-byte maximum early and checks suite ordering while decoding. The process-local, bounded positive cache covers only legacy P2MR signatures. Its key separates the profile, suite, signed message, length-prefixed public key and signature. Hits never bypass structural checks or cost accounting.
+
+The full P1 C++ test binary passed 267 cases. Run `P2MR_LEGACY_BUDGET=1 python3 qa/rpc-tests/p2mr-budget.py --srcdir="$PWD/src"` in the configured image. The budget test uses a 990,000-byte miner target and disables the priority area to exercise the PQ ceiling. It checks 20,000 and 200,000 units inclusive, rejection at +50, repeated proposals, a zero-cost ordinary payment, rollback and mining the overflow transaction in the next block. The second node uses the minimum signature cache. The Docker cross-check runs the witness and legacy profiles separately.
 
 ## Witness P1 baseline
 
@@ -272,7 +276,7 @@ A wrong message can fail early. Mutating a late path byte can cost as much as a 
 * Independent review of SHRINCS, production signer state management and verification cost limits.
 * Public transport negotiation, interoperability testing and upgrade procedures.
 * Calibrate public work limits on additional CPUs and mixed workloads. Preserve the independent legacy sigops ceiling.
-* A signature cache for P2MR signatures.
+* A signature cache for witness P2MR signatures. Legacy P1 has its own cache domain.
 * Address encoding, wallet support, descriptors and a production P2MR rule name. The regtest template uses `p2mr` provisionally.
 * Replay separation after a stage-3 hard fork: the spend digest commits only to the genesis hash.
 * BIP9-style signalling. Dogecoin's miner always sets base version 4 (`miner.cpp` L156–L158) and the chain ID occupies bits 16–31, so BIP9's top-bits pattern never matches (`versionbits.cpp` L155). The prototype uses fixed heights.
