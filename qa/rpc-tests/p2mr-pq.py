@@ -22,6 +22,7 @@ import time
 
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework import scrypt_auxpow
+from pq_pool_evidence import observe
 from test_framework.util import (assert_equal, start_node, connect_nodes, sync_blocks,
                                  JSONRPCException, stop_node)
 from test_framework.mininode import (CTransaction, CTxIn, CTxOut, COutPoint, CTxInWitness,
@@ -89,6 +90,10 @@ class P2MRTest(BitcoinTestFramework):
         sync_blocks(self.nodes)
         blockhash = job["hash"]
         assert_equal(node.getbestblockhash(), blockhash)
+        def rpc(peer):
+            return lambda method, *args: getattr(peer, method)(*args)
+        evidence = observe(rpc(node), rpc(self.nodes[3]), blockhash, txid)
+        assert_equal(evidence["height"], job["height"])
         block = node.getblock(blockhash)
         assert_equal("auxpow" in block, True)
         assert_equal(txid in block["tx"], True)

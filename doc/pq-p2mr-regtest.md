@@ -184,6 +184,30 @@ This is a private experiment. No public service bit has been assigned. Legacy cl
 * `shrincs-differential.py` compares the native verifier against the pinned Python implementation. All 17 valid and 187 invalid cases agreed. The corpus covers all eight leaves of a balanced depth-3 tree, unbalanced paths through depth 255, stateless signing, modified keys and messages, truncation, padding and bit flips. Both implementations share the same draft. This comparison cannot establish its security.
 * Five SHRINCS spends were mined using local Scrypt AuxPoW on chain ID 98. Two used `getauxblock` and three used `createauxblock` with `submitauxblock`. The fixture builds a synthetic parent. No external pool participated.
 
+### 3.6 Reproducing the checks for external review
+
+Run from `qa/rpc-tests` in the built test image with the paths from `contrib/pq-docker/run.sh`.
+
+```sh
+python3 p2mr-transport.py --srcdir=/src/src
+python3 shrincs-differential.py --sanitize --export /tmp/shrincs.jsonl
+sha256sum /tmp/shrincs.jsonl
+```
+
+Nine loopback handshakes passed. The fixed-height node offered compact versions 2 then 1 for an exact marker, including a fresh connection after fallback. It offered only version 1 for absent, truncated, unknown, extended or duplicated markers even when the peer set NODE_WITNESS. Default regtest offered versions 2 and 1 with and without the marker.
+
+The verifier and driver compiled with AddressSanitizer and UndefinedBehaviorSanitizer completed all 204 cases without diagnostics. The linked Core crypto archive was built normally. The deterministic JSON Lines corpus has SHA-256 `592f513ed5fe1f7f9eed3d5c63f22d8c27588c87326edb298e72ef05fcd2f455`. Each row contains hex key, message and signature bytes in verification order and a boolean expected result. Use the empty context. Reviewers should compare against their own implementation, add unpublished cases and report the source commit, compiler flags and discrepancies. Test keys are disposable.
+
+### 3.7 Collecting evidence from a pool deployment
+
+Run the operator's pool software against isolated regtest nodes. Use an upgraded node with `-txindex` and a separate v1.14.9 node receiving stripped data. Put `dogecoin-cli` on PATH. Once both nodes have synchronized, pass the auxiliary hash returned to the pool and the known witness spend ID from that job.
+
+```sh
+python3 pq_pool_evidence.py "$FULL_DATADIR" "$LEGACY_DATADIR" "$AUX_HASH" "$TXID" > job.json
+```
+
+The collector uses read-only RPCs. It requires regtest, an active chain ID 98 AuxPoW block, the selected witness transaction, matching ordered transaction IDs, stripped legacy transactions and a common tip. It recomputes the witness commitment from the full node's wtxids and coinbase reserve. The five synthetic jobs exercise this same observation function. The collector trusts the local RPC data and cannot identify the operator, prove the signature suite, verify parent-chain inclusion or characterize rejected jobs. Record job IDs, software builds, submit results, stale work, restart and reorg logs separately. Have the operator sign the redacted evidence and include the source revision. Do not share node credentials or wallet data.
+
 ## 4. Not implemented / open
 
 * Stage 3 migration (STARK verifier, `MIGRATE_V1`, destination PoP). Also, `MAX_STANDARD_VERSION` is 2 in v1.14.9, so a new transaction version is non-standard until policy changes.

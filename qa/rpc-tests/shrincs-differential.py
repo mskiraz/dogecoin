@@ -2,7 +2,9 @@
 """Compare the native verifier and the pinned Python oracle on disposable keys.
 Run inside the test image after building Core. No node or network required.
 """
+import argparse
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -51,21 +53,32 @@ def cases():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--export", type=Path, help="write public test vectors as JSON Lines")
+    parser.add_argument("--sanitize", action="store_true", help="instrument native verifier with ASan and UBSan")
+    args = parser.parse_args()
+    flags = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-no-pie"] if args.sanitize else []
     src = Path(__file__).resolve().parents[2] / "src"
     with tempfile.TemporaryDirectory() as tmp:
         runner = Path(tmp) / "verify"
-        subprocess.run(["g++", "-std=c++11", "-DHAVE_CONFIG_H", "-I.", "-Iconfig", "-x", "c++", "-",
+        subprocess.run(["g++", *flags, "-std=c++11", "-DHAVE_CONFIG_H", "-I.", "-Iconfig", "-x", "c++", "-",
                         "script/shrincs.cpp", "-x", "none", "crypto/libdogecoin_crypto.a",
                         "-o", str(runner)], cwd=src, input=DRIVER.encode(), check=True)
-        data, expected = bytearray(), bytearray()
+        data, expected, vectors = bytearray(), bytearray(), bytearray()
         for key, msg, sig, valid in cases():
             if shrincs_verify(msg, sig, b"", key) != valid:
                 raise ValueError("unexpected oracle result at case %d" % len(expected))
+            row = dict(key=key.hex(), message=msg.hex(), signature=sig.hex(), valid=valid)
+            vectors.extend((json.dumps(row, sort_keys=True) + "\n").encode())
             data.extend(len(sig).to_bytes(2, "big") + key + msg + sig)
             expected.extend(b"1" if valid else b"0")
         actual = subprocess.check_output([str(runner)], input=bytes(data))
         if actual != expected:
             raise ValueError("native and Python results differ")
+        if args.export:
+            with args.export.open("xb") as output:
+                output.write(vectors)
+        print("Corpus SHA-256", hashlib.sha256(vectors).hexdigest())
         print("SHRINCS differential: %d valid, %d invalid, all matched" %
               (actual.count(b"1"), actual.count(b"0")))
 
