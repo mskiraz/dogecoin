@@ -1276,7 +1276,7 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
         info.pushKV("candidateheight", tip->nHeight + 1);
         info.pushKV("start", next.LegacyP2MRStart);
         info.pushKV("expiry", next.LegacyP2MRExpiry);
-        info.pushKV("mask", Consensus::LEGACY_PQ_MASK);
+        info.pushKV("votescript", HexStr(LegacyP2MRVoteScript()));
         info.pushKV("window", Consensus::LEGACY_PQ_WINDOW);
         info.pushKV("threshold", Consensus::LEGACY_PQ_THRESHOLD);
         info.pushKV("lockin", Consensus::LEGACY_PQ_DELAY);

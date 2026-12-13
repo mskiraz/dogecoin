@@ -3,22 +3,28 @@
 ## Legacy P2 signaling on pq-legacy-p2mr
 
 Use a fresh regtest directory per deployment. Start both validators with
-\`-legacyp2mrdeployment=40:80\` and add \`-signallegacyp2mr=1\` only to voting
+`-legacyp2mrdeployment=40:80` and add `-signallegacyp2mr=1` only to voting
 miners. Never combine this option with fixed heights. Start and exclusive
-expiry must span 1–100 complete periods of 20 blocks. Only a voting miner
-sets base-version mask \`0x20\` by default during the voting periods. The
-explicit regtest block version override takes precedence.
+expiry must span 1–100 complete periods of 20 blocks. A voting miner
+adds a zero-value Dogecoin coinbase output with exact script
+`6a09446f676550512f7631` during voting. Base version stays 4. Multiple matching
+outputs count once. Use a fresh directory when switching from the old
+version-bit profile. Pools constructing their own coinbase can read
+`legacyp2mrvotescript` and `legacyp2mrvoting` from `getblocktemplate`.
+Only an actual mined coinbase output counts.
 
-Check \`getblockchaininfo.legacyp2mrdeployment\` for the next candidate.
+Check `getblockchaininfo.legacyp2mrdeployment` for the next candidate.
 The first completed period with at least 15 signals locks in for 10 blocks.
 For this example H is 70 or 90. If both periods miss, the deployment fails.
 Reorganizations can change H or remove it. Wait for
-\`nextblockrules.legacy_p2mr\` before funding, then check \`gettxout.p2mrenforced\`.
+`nextblockrules.legacy_p2mr` before funding, then check `gettxout.p2mrenforced`.
 These are private test parameters. No public activation is configured.
 
-Run \`P2MR_LEGACY_SIGNALING=1 python3 qa/rpc-tests/p2mr-legacy.py --srcdir="$PWD/src"\`
+Run `P2MR_LEGACY_SIGNALING=1 python3 qa/rpc-tests/p2mr-legacy.py --srcdir="$PWD/src"`
 in the same environment as P1. This also tests local Scrypt submissions via
 both AuxPoW RPCs, expiry, alternate histories, restart and reindex.
+Set P2MR_LEGACY_SIGNALING=sustained to exercise 57 votes within the old
+observer's 100-block warning window. Both runs inspect its debug log.
 
 ## Legacy P1 on pq-legacy-p2mr
 

@@ -1258,8 +1258,8 @@ static bool CheckPQProfile(const CChainParams& chain)
     const auto file = dir / "pq-profile";
     const bool legacy = rules.HasLegacyP2MR();
     const std::string expected = rules.LegacyP2MRStart ?
-        strprintf("regtest:%s:legacy-p2:KFS:18:legacy-v1:%d:%d:%d:%d:%d:%d", chain.GenesisBlock().GetHash().GetHex(),
-                  rules.LegacyP2MRStart, rules.LegacyP2MRExpiry, Consensus::LEGACY_PQ_MASK,
+        strprintf("regtest:%s:legacy-p2-coinbase-v1:KFS:18:legacy-v1:%d:%d:%d:%d:%d", chain.GenesisBlock().GetHash().GetHex(),
+                  rules.LegacyP2MRStart, rules.LegacyP2MRExpiry,
                   Consensus::LEGACY_PQ_WINDOW, Consensus::LEGACY_PQ_THRESHOLD, Consensus::LEGACY_PQ_DELAY) : legacy ?
         strprintf("regtest:%s:legacy-p0:KFS:18:legacy-v1:%d", chain.GenesisBlock().GetHash().GetHex(), rules.LegacyP2MRHeight) :
         strprintf("regtest:%s:v0-dummy-only:P1:KFSH:spend-v1:pop-v1:%d:%d",

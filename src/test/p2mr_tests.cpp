@@ -7,6 +7,7 @@
 // timing.
 
 #include "chainparams.h"
+#include "validation.h"
 #include "consensus/consensus.h"
 #include "hash.h"
 #include "primitives/transaction.h"
@@ -166,6 +167,30 @@ const unsigned int BLOCK_FLAGS = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SC
 } // namespace
 
 BOOST_FIXTURE_TEST_SUITE(p2mr_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(legacy_coinbase_signal)
+{
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vin[0].prevout.SetNull();
+    const auto bytes = ParseHex("6a09446f676550512f7631");
+    const CScript marker(bytes.begin(), bytes.end());
+    BOOST_CHECK(marker == LegacyP2MRVoteScript());
+    tx.vout.emplace_back(1, marker);
+    BOOST_CHECK(!HasLegacyP2MRVote(CTransaction(tx)));
+    tx.vout[0].nValue = 0;
+    BOOST_CHECK(HasLegacyP2MRVote(CTransaction(tx)));
+    tx.vout[0].scriptPubKey << OP_0;
+    BOOST_CHECK(!HasLegacyP2MRVote(CTransaction(tx)));
+    tx.vout[0].scriptPubKey = CScript() << OP_RETURN << OP_PUSHDATA1;
+    tx.vout[0].scriptPubKey.insert(tx.vout[0].scriptPubKey.end(), bytes.begin() + 1, bytes.end());
+    BOOST_CHECK(!HasLegacyP2MRVote(CTransaction(tx)));
+    tx.vout.emplace_back(0, marker);
+    tx.vout.emplace_back(0, marker);
+    BOOST_CHECK(HasLegacyP2MRVote(CTransaction(tx)));
+    tx.vin[0].prevout.n = 0;
+    BOOST_CHECK(!HasLegacyP2MRVote(CTransaction(tx)));
+}
 
 BOOST_AUTO_TEST_CASE(legacy_positive_signature_cache)
 {

@@ -521,7 +521,11 @@ bool TestBlockValidity(CValidationState& state, const CChainParams& chainparams,
 /** Check whether witness commitments are required for block. */
 bool IsWitnessEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params);
 
-/** PQ prototype: check whether P2MR witness v2 rules apply to the block after pindexPrev. */
+/** Private regtest signal. A zero-valued coinbase output must match this script exactly. */
+const CScript& LegacyP2MRVoteScript();
+bool HasLegacyP2MRVote(const CTransaction& coinbase);
+
+/** Legacy deployment state for the block after the supplied parent. */
 struct LegacyP2MRState {
     std::string status = "disabled";
     int height = std::numeric_limits<int>::max();

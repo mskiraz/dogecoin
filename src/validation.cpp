@@ -502,10 +502,22 @@ unsigned int GetP2SHSigOpCount(const CTransaction& tx, const CCoinsViewCache& in
     return nSigOps;
 }
 
-// Called only after HaveInputs. Resolve native programs using the spent coins,
-// including same-block outputs and unconfirmed parents at MEMPOOL_HEIGHT.
+// OP_RETURN followed by a minimal nine-byte push of the private deployment tag.
+const CScript& LegacyP2MRVoteScript()
+{
+    static const CScript script = CScript() << OP_RETURN <<
+        std::vector<unsigned char>{'D', 'o', 'g', 'e', 'P', 'Q', '/', 'v', '1'};
+    return script;
+}
+
+bool HasLegacyP2MRVote(const CTransaction& coinbase)
+{
+    return coinbase.IsCoinBase() && std::any_of(coinbase.vout.begin(), coinbase.vout.end(),
+        [](const CTxOut& out) { return out.nValue == 0 && out.scriptPubKey == LegacyP2MRVoteScript(); });
+}
+
 // The candidate never votes for itself. Recompute from the supplied branch only.
-// Startup bounds the entire deployment to at most 2,000 headers.
+// Startup bounds the entire deployment to at most 2,000 block index entries.
 LegacyP2MRState GetLegacyP2MRState(const CBlockIndex* parent, const Consensus::Params& params)
 {
     LegacyP2MRState state;
@@ -524,7 +536,7 @@ LegacyP2MRState GetLegacyP2MRState(const CBlockIndex* parent, const Consensus::P
         state.votes = 0;
         for (const CBlockIndex* p = parent->GetAncestor(std::min(next, end) - 1);
              p && p->nHeight >= first; p = p->pprev)
-            if (p->GetBaseVersion() & Consensus::LEGACY_PQ_MASK) ++state.votes;
+            if (p->nStatus & BLOCK_LEGACY_PQ_VOTE) ++state.votes;
         if (next < end) {
             state.status = "started";
             return state;
@@ -2391,9 +2403,7 @@ void static UpdateTip(CBlockIndex *pindexNew, const CChainParams& chainParams) {
         for (int i = 0; i < 100 && pindex != NULL; i++)
         {
             int32_t nExpectedVersion = ComputeBlockVersion(pindex->pprev, chainParams.GetConsensus(pindex->nHeight));
-            int32_t base = pindex->GetBaseVersion();
-            if (profile.LegacyP2MRStart) base &= ~Consensus::LEGACY_PQ_MASK;
-            if (base > VERSIONBITS_LAST_OLD_BLOCK_VERSION && (base & ~nExpectedVersion) != 0)
+            if (pindex->GetBaseVersion() > VERSIONBITS_LAST_OLD_BLOCK_VERSION && (pindex->GetBaseVersion() & ~nExpectedVersion) != 0)
                 ++nUpgraded;
             pindex = pindex->pprev;
         }
@@ -2983,7 +2993,15 @@ bool ReceivedBlockTransactions(const CBlock &block, CValidationState& state, CBl
     pindexNew->nDataPos = pos.nPos;
     pindexNew->nUndoPos = 0;
     pindexNew->nStatus |= BLOCK_HAVE_DATA;
-    if (IsWitnessEnabled(pindexNew->pprev, Params().GetConsensus(pindexNew->nHeight))) {
+    // Rebuild the branch-local vote on receipt and reindex. A header alone
+    // cannot determine the vote. Only connected ancestry is used to enforce it.
+    const auto& profile = Params().GetConsensus(pindexNew->nHeight);
+    if (profile.LegacyP2MRStart && pindexNew->nHeight >= profile.LegacyP2MRStart &&
+        pindexNew->nHeight < profile.LegacyP2MRExpiry) {
+        pindexNew->nStatus &= ~BLOCK_LEGACY_PQ_VOTE;
+        if (HasLegacyP2MRVote(*block.vtx[0])) pindexNew->nStatus |= BLOCK_LEGACY_PQ_VOTE;
+    }
+    if (IsWitnessEnabled(pindexNew->pprev, profile)) {
         pindexNew->nStatus |= BLOCK_OPT_WITNESS;
     }
     pindexNew->RaiseValidity(BLOCK_VALID_TRANSACTIONS);

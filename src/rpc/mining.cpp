@@ -719,7 +719,8 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     result.pushKV("version", pblock->nVersion);
     if (consensusParams.LegacyP2MRStart) {
         result.pushKV("legacyp2mrstate", legacy.status);
-        result.pushKV("legacyp2mrmask", Consensus::LEGACY_PQ_MASK);
+        result.pushKV("legacyp2mrvotescript", HexStr(LegacyP2MRVoteScript()));
+        result.pushKV("legacyp2mrvoting", HasLegacyP2MRVote(*pblock->vtx[0]));
     }
     if (pqActive) {
         aRules.push_back(legacyActive ? "legacy_p2mr" : "p2mr");

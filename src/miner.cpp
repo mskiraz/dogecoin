@@ -156,10 +156,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     const int32_t nChainId = consensus.nAuxpowChainId;
     // FIXME: Active version bits after the always-auxpow fork!
     // const int32_t nVersion = ComputeBlockVersion(pindexPrev, consensus);
-    int32_t nVersion = VERSIONBITS_LAST_OLD_BLOCK_VERSION;
-    if (consensus.LegacyP2MRStart && GetBoolArg("-signallegacyp2mr", false) &&
-        GetLegacyP2MRState(pindexPrev, consensus).status == "started")
-        nVersion |= Consensus::LEGACY_PQ_MASK;
+    const int32_t nVersion = VERSIONBITS_LAST_OLD_BLOCK_VERSION;
     pblock->SetBaseVersion(nVersion, nChainId);
     // -regtest only: allow overriding block.nVersion with
     // -blockversion=N to test forking scenarios
@@ -200,6 +197,9 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     coinbaseTx.vout[0].scriptPubKey = scriptPubKeyIn;
     coinbaseTx.vout[0].nValue = nFees + GetDogecoinBlockSubsidy(nHeight, consensus, pindexPrev->GetBlockHash(
 ));
+    if (consensus.LegacyP2MRStart && GetBoolArg("-signallegacyp2mr", false) &&
+        GetLegacyP2MRState(pindexPrev, consensus).status == "started")
+        coinbaseTx.vout.emplace_back(0, LegacyP2MRVoteScript());
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight << OP_0;
     pblock->vtx[0] = MakeTransactionRef(std::move(coinbaseTx));
     pblocktemplate->vchCoinbaseCommitment = GenerateCoinbaseCommitment(*pblock, pindexPrev, consensus);

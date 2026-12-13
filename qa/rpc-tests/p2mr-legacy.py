@@ -13,13 +13,19 @@ from test_framework.util import (assert_equal, assert_raises_jsonrpc, start_node
                                  connect_nodes, stop_node, sync_blocks, sync_mempools)
 
 
+VOTE_SCRIPT = "6a09446f676550512f7631"
+
+
 class LegacyP2MR(BitcoinTestFramework):
     def __init__(self):
         super().__init__()
         self.num_nodes = 3
         self.setup_clean_chain = True
-        self.voting = os.getenv("P2MR_LEGACY_SIGNALING") == "1"
+        self.sustained = os.getenv("P2MR_LEGACY_SIGNALING") == "sustained"
+        self.voting = self.sustained or os.getenv("P2MR_LEGACY_SIGNALING") == "1"
         profile = "-legacyp2mrdeployment=40:80" if self.voting else "-legacyp2mrheight=90"
+        if self.sustained:
+            profile = "-legacyp2mrdeployment=40:120"
         self.node_args = [profile, "-acceptnonstdtxn=0", "-txindex"]
 
     def setup_network(self):
@@ -42,8 +48,10 @@ class LegacyP2MR(BitcoinTestFramework):
             assert_equal(info["nextblockrules"]["legacy_p2mr"], status == "active")
             tpl = node.getblocktemplate({"rules": []})
             assert_equal(tpl["legacyp2mrstate"], status)
-            assert_equal(tpl["legacyp2mrmask"], 32)
-            assert_equal(tpl["version"] & 255, 36 if i == 0 and status == "started" else 4)
+            assert_equal(state["votescript"], VOTE_SCRIPT)
+            assert_equal(tpl["legacyp2mrvotescript"], VOTE_SCRIPT)
+            assert_equal(tpl["legacyp2mrvoting"], i == 0 and status == "started")
+            assert_equal(tpl["version"] & 255, 4)
             assert_equal("legacy_p2mr" in tpl["rules"], status == "active")
 
     def aux_vote(self, legacy_rpc):
@@ -56,7 +64,7 @@ class LegacyP2MR(BitcoinTestFramework):
         submit = n.getauxblock if legacy_rpc else n.submitauxblock
         assert_equal(submit(job["hash"], proof), True)
         assert_equal(n.getbestblockhash(), job["hash"])
-        assert_equal(n.getblock(job["hash"])["version"], (98 << 16) | 256 | 36)
+        assert_equal(n.getblock(job["hash"])["version"], (98 << 16) | 256 | 4)
         return job["hash"]
 
     def vote(self):
@@ -65,21 +73,29 @@ class LegacyP2MR(BitcoinTestFramework):
         self.check_state("defined", 39)
         n.generate(1)
         self.check_state("started", 40, 40, 0)
-        first = self.aux_vote(True)
+        self.aux_vote(True)
         n.generate(13)
         self.check_state("started", 54, 40, 14)
         peer.generate(6)
         self.check_state("started", 60, 60, 0)
-        last = self.aux_vote(False)
+        self.aux_vote(False)
         n.generate(14)
         self.check_state("started", 75, 60, 15)
         peer.generate(5)
         self.check_state("locked_in", 80, 60, 15, 90)
         n.generate(9)
         self.check_state("locked_in", 89, 60, 15, 90)
-        for h in (first, last):
-            assert_equal(n.getblock(h)["version"] & 255, 36)
-        assert_equal(n.getblock(n.getblockhash(80))["version"] & 255, 4)
+        old = self.nodes[2]
+        assert_equal(old.getbestblockhash(), n.getbestblockhash())
+        votes = []
+        for height in range(39, 89):
+            block = old.getblock(old.getblockhash(height))
+            assert_equal(block["version"] & 255, 4)
+            cb = n.getrawtransaction(block["tx"][0], 1)
+            if any(out["value"] == 0 and out["scriptPubKey"]["hex"] == VOTE_SCRIPT
+                   for out in cb["vout"]):
+                votes.append(height)
+        assert_equal(votes, list(range(40, 54)) + list(range(60, 75)))
 
     def fork_test(self, tip, raw):
         # Restart without a miner preference and build a silent alternate branch.
@@ -119,7 +135,36 @@ class LegacyP2MR(BitcoinTestFramework):
         assert_equal(n.getblockchaininfo()["legacyp2mrdeployment"]["activationheight"], 90)
         print("Deployment threshold, expiry, restart and branch restoration passed")
 
+    def check_observer(self, height, count):
+        n, _, old = self.nodes
+        assert_equal(old.getbestblockhash(), n.getbestblockhash())
+        assert_equal(old.getblockcount(), height)
+        with open(os.path.join(self.options.tmpdir, "node2", "regtest", "debug.log")) as log:
+            lines = log.read()
+        assert "height=%d version=" % height in lines
+        assert "blocks have unexpected version" not in lines
+        assert "Unknown block versions being mined" not in lines
+        print("Unmodified observer at %d: %d coinbase votes, no version warnings" % (height, count))
+
+    def sustained_votes(self):
+        # Exercise the old node's >50-of-100 warning threshold without locking in early.
+        n, peer, old = self.nodes
+        n.generate(39)
+        self.check_state("started", 40, 40, 0)
+        for start in (40, 60, 80, 100):
+            votes = 15 if start == 100 else 14
+            n.generate(votes)
+            self.check_state("started", start + votes, start, votes)
+            peer.generate(20 - votes)
+            sync_blocks(self.nodes)
+        self.check_state("locked_in", 120, 100, 15, 130)
+        self.check_observer(119, 57)
+        for height in range(40, 120):
+            assert_equal(old.getblock(old.getblockhash(height))["version"] & 255, 4)
+
     def run_test(self):
+        if self.sustained:
+            return self.sustained_votes()
         n, peer, old = self.nodes
         if self.voting:
             self.vote()
@@ -156,6 +201,7 @@ class LegacyP2MR(BitcoinTestFramework):
                      {"segwit": False, "p2mr": False, "legacy_p2mr": True})
         if self.voting:
             self.check_state("active", 90, 60, 15, 90)
+            self.check_observer(89, 29)
         original = fund.vout[0].scriptPubKey
         fund.vout[0].scriptPubKey = output(bytes(32))
         assert_raises_jsonrpc(-8, "P2MR funding", n.signrawtransaction, fund.serialize().hex())

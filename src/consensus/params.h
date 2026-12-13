@@ -14,8 +14,7 @@
 
 namespace Consensus {
 
-// Private, height-based regtest experiment. Only the low base version byte votes.
-static constexpr int LEGACY_PQ_MASK = 0x20;
+// Private, height-based regtest experiment with coinbase signaling.
 static constexpr int LEGACY_PQ_WINDOW = 20;
 static constexpr int LEGACY_PQ_THRESHOLD = 15;
 static constexpr int LEGACY_PQ_DELAY = 10;
