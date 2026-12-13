@@ -31,7 +31,7 @@
       "detail": ""
     },
     {
-      "case": "C3 spend single-leaf P",
+      "case": "C3 spend single-leaf K",
       "result": "PASS",
       "detail": ""
     },
@@ -46,12 +46,12 @@
       "detail": ""
     },
     {
-      "case": "C3 spend single-leaf PF",
+      "case": "C3 spend single-leaf KF",
       "result": "PASS",
       "detail": ""
     },
     {
-      "case": "C3 spend single-leaf PH",
+      "case": "C3 spend single-leaf KH",
       "result": "PASS",
       "detail": ""
     },
@@ -61,22 +61,22 @@
       "detail": ""
     },
     {
-      "case": "C3 spend single-leaf PFH",
+      "case": "C3 spend single-leaf KFH",
       "result": "PASS",
       "detail": ""
     },
     {
-      "case": "C4 OR(P,H) tree spend via P path",
+      "case": "C4 OR(K,H) tree spend via K path",
       "result": "PASS",
       "detail": ""
     },
     {
-      "case": "C4 OR(P,H) tree spend via H path",
+      "case": "C4 OR(K,H) tree spend via H path",
       "result": "PASS",
       "detail": ""
     },
     {
-      "case": "C5 5-leaf tree, PH leaf at depth 2",
+      "case": "C5 5-leaf tree, KH leaf at depth 2",
       "result": "PASS",
       "detail": ""
     },
@@ -96,7 +96,7 @@
       "detail": ""
     },
     {
-      "case": "N1 missing one signature (PFH, 2 of 3)",
+      "case": "N1 missing one signature (KFH, 2 of 3)",
       "result": "PASS",
       "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
     },
@@ -106,7 +106,7 @@
       "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
     },
     {
-      "case": "N3 substituted P key",
+      "case": "N3 substituted K key",
       "result": "PASS",
       "detail": "64: non-mandatory-script-verify-flag (P2MR key does not match leaf key commitment)"
     },
@@ -136,7 +136,7 @@
       "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
     },
     {
-      "case": "N9 high-s P-521 signature",
+      "case": "N9 high-s secp256k1 signature (n - s)",
       "result": "PASS",
       "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
     },
@@ -146,7 +146,7 @@
       "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
     },
     {
-      "case": "N11 P-521 signature r bit flip",
+      "case": "N11 secp256k1 signature r bit flip",
       "result": "PASS",
       "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
     },
@@ -200,20 +200,20 @@
     {
       "policy": "P2WPKH (witness v0, secp256k1)",
       "inputs": 1,
-      "total_bytes": 194,
+      "total_bytes": 195,
       "stripped_bytes": 85,
-      "witness_bytes": 109,
-      "weight": 449,
+      "witness_bytes": 110,
+      "weight": 450,
       "vsize": 113
     },
     {
-      "policy": "P2MR P (single leaf)",
+      "policy": "P2MR K (single leaf)",
       "inputs": 1,
-      "total_bytes": 326,
+      "total_bytes": 224,
       "stripped_bytes": 85,
-      "witness_bytes": 241,
-      "weight": 581,
-      "vsize": 146
+      "witness_bytes": 139,
+      "weight": 479,
+      "vsize": 120
     },
     {
       "policy": "P2MR F (single leaf)",
@@ -234,22 +234,22 @@
       "vsize": 2068
     },
     {
-      "policy": "P2MR PF (single leaf)",
+      "policy": "P2MR KF (single leaf)",
       "inputs": 1,
-      "total_bytes": 3438,
+      "total_bytes": 3336,
       "stripped_bytes": 85,
-      "witness_bytes": 3353,
-      "weight": 3693,
-      "vsize": 924
+      "witness_bytes": 3251,
+      "weight": 3591,
+      "vsize": 898
     },
     {
-      "policy": "P2MR PH (single leaf)",
+      "policy": "P2MR KH (single leaf)",
       "inputs": 1,
-      "total_bytes": 8251,
+      "total_bytes": 8149,
       "stripped_bytes": 85,
-      "witness_bytes": 8166,
-      "weight": 8506,
-      "vsize": 2127
+      "witness_bytes": 8064,
+      "weight": 8404,
+      "vsize": 2101
     },
     {
       "policy": "P2MR FH (single leaf)",
@@ -261,25 +261,25 @@
       "vsize": 2846
     },
     {
-      "policy": "P2MR PFH (single leaf)",
+      "policy": "P2MR KFH (single leaf)",
       "inputs": 1,
-      "total_bytes": 11363,
+      "total_bytes": 11261,
       "stripped_bytes": 85,
-      "witness_bytes": 11278,
-      "weight": 11618,
-      "vsize": 2905
+      "witness_bytes": 11176,
+      "weight": 11516,
+      "vsize": 2879
     },
     {
-      "policy": "P2MR OR(P,H) via P path",
+      "policy": "P2MR OR(K,H) via K path",
       "inputs": 1,
-      "total_bytes": 358,
+      "total_bytes": 256,
       "stripped_bytes": 85,
-      "witness_bytes": 273,
-      "weight": 613,
-      "vsize": 154
+      "witness_bytes": 171,
+      "weight": 511,
+      "vsize": 128
     },
     {
-      "policy": "P2MR OR(P,H) via H path",
+      "policy": "P2MR OR(K,H) via H path",
       "inputs": 1,
       "total_bytes": 8049,
       "stripped_bytes": 85,
@@ -288,22 +288,22 @@
       "vsize": 2076
     },
     {
-      "policy": "P2MR PH leaf in 5-leaf tree (path 2)",
+      "policy": "P2MR KH leaf in 5-leaf tree (path 2)",
       "inputs": 1,
-      "total_bytes": 8315,
+      "total_bytes": 8213,
       "stripped_bytes": 85,
-      "witness_bytes": 8230,
-      "weight": 8570,
-      "vsize": 2143
+      "witness_bytes": 8128,
+      "weight": 8468,
+      "vsize": 2117
     },
     {
-      "policy": "P2MR P x2 inputs",
+      "policy": "P2MR K x2 inputs",
       "inputs": 2,
-      "total_bytes": 606,
+      "total_bytes": 402,
       "stripped_bytes": 126,
-      "witness_bytes": 480,
-      "weight": 984,
-      "vsize": 246
+      "witness_bytes": 276,
+      "weight": 780,
+      "vsize": 195
     }
   ],
   "legacy": {

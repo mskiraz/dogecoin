@@ -25,7 +25,7 @@ from test_framework.util import (assert_equal, start_node, connect_nodes, sync_b
                                  JSONRPCException, stop_node)
 from test_framework.mininode import (CTransaction, CTxIn, CTxOut, COutPoint, CTxInWitness,
                                      FromHex, COIN)
-from test_framework.p2mr import (P521Key, FalconKey, SphincsKey, Leaf, merkle_root, p2mr_script,
+from test_framework.p2mr import (K1Key, FalconKey, SphincsKey, Leaf, merkle_root, p2mr_script,
                                  spend_digest, witness_for, leaf_body, leaf_hash, SUITE_S,
                                  key_commitment, CONTROL_BYTE)
 
@@ -125,7 +125,7 @@ class P2MRTest(BitcoinTestFramework):
         elif tamper == "flip_sig_first_byte":
             stack[1] = bytes([stack[1][0] ^ 1]) + stack[1][1:]
         elif tamper == "swap_key":
-            other = P521Key()
+            other = K1Key()
             stack[0] = other.pk
         elif tamper == "empty_witness":
             stack = []
@@ -166,7 +166,7 @@ class P2MRTest(BitcoinTestFramework):
         self.mine(140)
 
         # --- Phase A: before native witness ---------------------------------
-        p, f, h = P521Key(), FalconKey(), SphincsKey()
+        p, f, h = K1Key(), FalconKey(), SphincsKey()
         leaf_ph = Leaf([p, h])
         lookalike_root = leaf_ph.hash
         wtx = self.build_spend({"txid": "00" * 32, "n": 0, "value": COIN, "spk": p2mr_script(lookalike_root)}, leaf_ph, [])
@@ -225,9 +225,9 @@ class P2MRTest(BitcoinTestFramework):
 
         # C3: real spends for every supported policy
         policies = {
-            "P": [P521Key()], "F": [FalconKey()], "H": [SphincsKey()],
-            "PF": [P521Key(), FalconKey()], "PH": [P521Key(), SphincsKey()],
-            "FH": [FalconKey(), SphincsKey()], "PFH": [P521Key(), FalconKey(), SphincsKey()],
+            "K": [K1Key()], "F": [FalconKey()], "H": [SphincsKey()],
+            "KF": [K1Key(), FalconKey()], "KH": [K1Key(), SphincsKey()],
+            "FH": [FalconKey(), SphincsKey()], "KFH": [K1Key(), FalconKey(), SphincsKey()],
         }
         for name, keys in policies.items():
             leaf = Leaf(keys)
@@ -240,32 +240,32 @@ class P2MRTest(BitcoinTestFramework):
             self.report["sizes"].append(dict(policy="P2MR %s (single leaf)" % name, inputs=1, **tx_sizes(tx)))
             self.case("C3 spend single-leaf %s" % name, ok)
 
-        # C4: OR tree with two leaves (P | H) - each path spends
-        kp, kh = P521Key(), SphincsKey()
+        # C4: OR tree with two leaves (K | H) - each path spends
+        kp, kh = K1Key(), SphincsKey()
         lp, lh = Leaf([kp]), Leaf([kh])
         root, paths = merkle_root([lp.hash, lh.hash])
-        for leaf, path, label in ((lp, paths[0], "P path"), (lh, paths[1], "H path")):
+        for leaf, path, label in ((lp, paths[0], "K path"), (lh, paths[1], "H path")):
             coin = self.fund(p2mr_script(root), 20 * COIN)
             self.mine()
             tx = self.build_spend(coin, leaf, path)
             txid = self.send(n1, tx)
             self.mine()
-            self.report["sizes"].append(dict(policy="P2MR OR(P,H) via %s" % label, inputs=1, **tx_sizes(tx)))
-            self.case("C4 OR(P,H) tree spend via %s" % label, self.confirmed_height(txid) is not None)
+            self.report["sizes"].append(dict(policy="P2MR OR(K,H) via %s" % label, inputs=1, **tx_sizes(tx)))
+            self.case("C4 OR(K,H) tree spend via %s" % label, self.confirmed_height(txid) is not None)
 
         # C5: 5-leaf tree, depth 3 path
-        leaves = [Leaf([P521Key()]) for _ in range(4)] + [Leaf([P521Key(), SphincsKey()])]
+        leaves = [Leaf([K1Key()]) for _ in range(4)] + [Leaf([K1Key(), SphincsKey()])]
         root, paths = merkle_root([l.hash for l in leaves])
         coin = self.fund(p2mr_script(root), 20 * COIN)
         self.mine()
         tx = self.build_spend(coin, leaves[4], paths[4])
         txid = self.send(n1, tx)
         self.mine()
-        self.report["sizes"].append(dict(policy="P2MR PH leaf in 5-leaf tree (path %d)" % len(paths[4]), inputs=1, **tx_sizes(tx)))
-        self.case("C5 5-leaf tree, PH leaf at depth %d" % len(paths[4]), self.confirmed_height(txid) is not None)
+        self.report["sizes"].append(dict(policy="P2MR KH leaf in 5-leaf tree (path %d)" % len(paths[4]), inputs=1, **tx_sizes(tx)))
+        self.case("C5 5-leaf tree, KH leaf at depth %d" % len(paths[4]), self.confirmed_height(txid) is not None)
 
         # C6: same-block fund + spend
-        leaf = Leaf([P521Key(), FalconKey()])
+        leaf = Leaf([K1Key(), FalconKey()])
         coin = self.fund(p2mr_script(leaf.hash), 20 * COIN)
         txid = self.send(n0, self.build_spend(coin, leaf, []))
         self.mine()
@@ -273,7 +273,7 @@ class P2MRTest(BitcoinTestFramework):
                   self.confirmed_height(coin["txid"]) == self.confirmed_height(txid) == self.height())
 
         # C7: two P2MR inputs in one tx; digest binds input index
-        leaf = Leaf([P521Key()])
+        leaf = Leaf([K1Key()])
         c1 = self.fund(p2mr_script(leaf.hash), 20 * COIN)
         c2 = self.fund(p2mr_script(leaf.hash), 20 * COIN)
         self.mine()
@@ -292,25 +292,25 @@ class P2MRTest(BitcoinTestFramework):
         self.expect_reject("C7a witnesses swapped between inputs", tx, "P2MR signature verification failed")
         txid = self.send(n1, good)
         self.mine()
-        self.report["sizes"].append(dict(policy="P2MR P x2 inputs", inputs=2, **tx_sizes(good)))
+        self.report["sizes"].append(dict(policy="P2MR K x2 inputs", inputs=2, **tx_sizes(good)))
         self.case("C7b two P2MR inputs, index-bound signatures", self.confirmed_height(txid) is not None)
 
         # --- Negative vectors (consensus flag, node1) -------------------------
-        leaf = Leaf([P521Key(), FalconKey(), SphincsKey()])
+        leaf = Leaf([K1Key(), FalconKey(), SphincsKey()])
         neg = [self.fund(p2mr_script(leaf.hash), 20 * COIN) for _ in range(14)]
         self.mine()
         vectors = [
-            ("N1 missing one signature (PFH, 2 of 3)", "missing_sig", "P2MR witness malformed"),
+            ("N1 missing one signature (KFH, 2 of 3)", "missing_sig", "P2MR witness malformed"),
             ("N2 extra witness item", "extra_item", "P2MR witness malformed"),
-            ("N3 substituted P key", "swap_key", "P2MR key does not match"),
+            ("N3 substituted K key", "swap_key", "P2MR key does not match"),
             ("N4 signed wrong input amount", "wrong_amount", "P2MR signature verification failed"),
             ("N5 signed wrong input index", "wrong_index", "P2MR signature verification failed"),
             ("N6 signed for another chain (genesis)", "wrong_chain", "P2MR signature verification failed"),
             ("N7 control block not a multiple of 32 bytes", "bad_path", "P2MR witness malformed"),
             ("N8 wrong control byte (0xc0)", "bad_control_byte", "P2MR witness malformed"),
-            ("N9 high-s P-521 signature", "high_s", "P2MR signature verification failed"),
+            ("N9 high-s secp256k1 signature (n - s)", "high_s", "P2MR signature verification failed"),
             ("N10 SPHINCS+ signature bit flip", "flip_sig_last_byte", "P2MR signature verification failed"),
-            ("N11 P-521 signature r bit flip", "flip_sig_first_byte", "P2MR signature verification failed"),
+            ("N11 secp256k1 signature r bit flip", "flip_sig_first_byte", "P2MR signature verification failed"),
         ]
         for (name, tamper, needle), coin in zip(vectors, neg):
             self.expect_reject(name, self.build_spend(coin, leaf, [], tamper=tamper), needle)
@@ -330,14 +330,14 @@ class P2MRTest(BitcoinTestFramework):
         tx.wit.vtxinwit = [CTxInWitness()]
         tx.wit.vtxinwit[0].scriptWitness.stack = [b"s" * 48, b"\x00" * 5777, s_body, bytes([CONTROL_BYTE])]
         self.expect_reject("N13 SHRINCS (0x54) leaf rejected: no pinned verifier", tx, "P2MR suite unknown")
-        # N14 reordered suites in leaf body (F before P)
-        kp2, kf2 = P521Key(), FalconKey()
+        # N14 reordered suites in leaf body (F before K)
+        kp2, kf2 = K1Key(), FalconKey()
         good_leaf = Leaf([kp2, kf2])
-        bad_body = bytes([2]) + bytes([0x53]) + key_commitment(0x53, kf2.pk) + bytes([0x51]) + key_commitment(0x51, kp2.pk)
+        bad_body = bytes([2]) + bytes([0x53]) + key_commitment(0x53, kf2.pk) + bytes([0x50]) + key_commitment(0x50, kp2.pk)
         bad_coin = self.fund(p2mr_script(leaf_hash(bad_body)), 20 * COIN)
         self.mine()
         tx = self.build_spend(bad_coin, good_leaf, [])
-        tx.wit.vtxinwit[0].scriptWitness.stack = [kf2.pk, b"\x00" * 1280, kp2.pk, b"\x00" * 132, bad_body, bytes([CONTROL_BYTE])]
+        tx.wit.vtxinwit[0].scriptWitness.stack = [kf2.pk, b"\x00" * 1280, kp2.pk, b"\x00" * 64, bad_body, bytes([CONTROL_BYTE])]
         self.expect_reject("N14 reordered suites in leaf body", tx, "P2MR witness malformed")
         # N15 nothing rejected above is in any mempool
         self.case("N15 rejected spends absent from mempools", len(n1.getrawmempool()) == 0)

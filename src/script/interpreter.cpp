@@ -1215,7 +1215,7 @@ uint256 TaggedHash(const std::string& tag, const bytes_t& data)
 bool P2MRSuiteSizes(unsigned char suite, size_t& pkLen, size_t& sigLen)
 {
     switch (suite) {
-    case P2MR_SUITE_P521:   pkLen = 67;   sigLen = 132;  return true;
+    case P2MR_SUITE_SECP256K1: pkLen = 33; sigLen = 64;  return true;
     case P2MR_SUITE_FALCON: pkLen = 1793; sigLen = 1280; return true;
     case P2MR_SUITE_SLHDSA: pkLen = 32;   sigLen = 7856; return true;
     default: return false; // includes SHRINCS (0x54): no pinned spec or verifier yet

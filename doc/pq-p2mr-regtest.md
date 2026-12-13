@@ -18,7 +18,7 @@ migration with a STARK proof) is **not** implemented, because no proving backend
 | Stage 2 | `validation.cpp` | `SCRIPT_VERIFY_P2MR` in block and mempool flags. Per-input boundary: a coin created **below** `P2MRHeight` keeps old witness-v2 semantics (DIP 5.3). |
 | Mining | `rpc/mining.cpp` | `fMineWitnessTx = true`; still gated by `IsWitnessEnabled()`, so it has no effect on mainnet. |
 | Interpreter | `script/interpreter.*`, `script_error.*` | P2MR witness parsing, leaf/branch/key commitments, `DogePQ/Spend/v1` digest with a cached base midstate (O(1) per input), five specific errors. No fallback to unknown-version success. |
-| Verifiers | `script/pqverify.*`, `script/sigcache.*` | P: ECDSA secp521r1 + SHA-512 with canonical checks (x < p, on curve, 1 ≤ r < n, 1 ≤ s ≤ n/2). F: Falcon-padded-1024. H: SPHINCS+-SHA2-128s-simple (liboqs 0.12.0). Kept out of `libdogecoinconsensus`. |
+| Verifiers | `script/pqverify.*`, `script/sigcache.*`, `pubkey.*` | K: secp256k1 ECDSA through libsecp256k1, using `CPubKey::VerifyCompactStrict` (33-byte compressed key, 64-byte r‖s, high-S **rejected** rather than normalised, DER refused). F: Falcon-padded-1024. H: SPHINCS+-SHA2-128s-simple (liboqs 0.12.0). The liboqs verifiers are kept out of `libdogecoinconsensus`. |
 | Policy | `script/standard.*`, `policy/policy.cpp` | `witness_v2_p2mr` output type, standard only once witness is enabled. |
 | Tests | `src/test/p2mr_tests.cpp`, `qa/rpc-tests/p2mr-pq.py`, `qa/rpc-tests/test_framework/p2mr.py` | Unit tests (consensus path, DIP Appendix B vectors, timings) and an end-to-end regtest run with real wallet transactions and an independent Python implementation of the spec. |
 | Reproduction | `contrib/pq-docker/` | Docker images and `run.sh`. |
@@ -27,7 +27,7 @@ migration with a STARK proof) is **not** implemented, because no proving backend
 
 | Byte | Suite | Status in this prototype |
 |---|---|---|
-| `0x51` | P · ECDSA P-521 / SHA-512 | Implemented (OpenSSL 1.1.1f) |
+| `0x50` | K · ECDSA secp256k1 over SpendMsg (64-byte compact, low-S) | Implemented (libsecp256k1, bundled with v1.14.9). Replaces the P-521 fixture `0x51`, which is retired. |
 | `0x53` | F · Falcon-padded-1024 | Implemented (liboqs 0.12.0) |
 | `0x54` | S · SHRINCS | **Rejected.** The specification is an open Bitcoin BIP draft, with no pinned revision and no reviewed verifier. |
 | `0x55` | H · SPHINCS+-SHA2-128s-simple | Implemented. This is a **stand-in** hash-based suite so that AND(P, hash-based) policies can be tested end to end. It is not SHRINCS. |
@@ -40,7 +40,7 @@ contrib/pq-docker/run.sh ../dogecoin-base
 ```
 
 Environment of the recorded run: Docker 29.9.3 on Apple Silicon (`aarch64` Linux VM, 8 vCPU),
-Ubuntu 20.04, GCC 9, OpenSSL 1.1.1f, liboqs 0.12.0, Python 3.8.
+Ubuntu 20.04, GCC 9, liboqs 0.12.0, Python 3.8 (python3-cryptography 2.8 signs K independently).
 
 ## 3. Results
 
@@ -66,30 +66,30 @@ and checked by the C++ node. Negative cases are submitted to node1 and the node'
 | 4 | C0 identical v2 program created at H-1 and H | PASS | heights 199 and 200 |
 | 5 | C1 coin created at H: empty witness rejected by P2MR rule | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
 | 6 | C2 coin created at H-1 keeps legacy unknown-version semantics (mined) | PASS |  |
-| 7 | C3 spend single-leaf P | PASS |  |
+| 7 | C3 spend single-leaf K | PASS |  |
 | 8 | C3 spend single-leaf F | PASS |  |
 | 9 | C3 spend single-leaf H | PASS |  |
-| 10 | C3 spend single-leaf PF | PASS |  |
-| 11 | C3 spend single-leaf PH | PASS |  |
+| 10 | C3 spend single-leaf KF | PASS |  |
+| 11 | C3 spend single-leaf KH | PASS |  |
 | 12 | C3 spend single-leaf FH | PASS |  |
-| 13 | C3 spend single-leaf PFH | PASS |  |
-| 14 | C4 OR(P,H) tree spend via P path | PASS |  |
-| 15 | C4 OR(P,H) tree spend via H path | PASS |  |
-| 16 | C5 5-leaf tree, PH leaf at depth 2 | PASS |  |
+| 13 | C3 spend single-leaf KFH | PASS |  |
+| 14 | C4 OR(K,H) tree spend via K path | PASS |  |
+| 15 | C4 OR(K,H) tree spend via H path | PASS |  |
+| 16 | C5 5-leaf tree, KH leaf at depth 2 | PASS |  |
 | 17 | C6 fund and spend in the same block | PASS |  |
 | 18 | C7a witnesses swapped between inputs | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 19 | C7b two P2MR inputs, index-bound signatures | PASS |  |
-| 20 | N1 missing one signature (PFH, 2 of 3) | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
+| 20 | N1 missing one signature (KFH, 2 of 3) | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
 | 21 | N2 extra witness item | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
-| 22 | N3 substituted P key | PASS | 64: non-mandatory-script-verify-flag (P2MR key does not match leaf key commitment) |
+| 22 | N3 substituted K key | PASS | 64: non-mandatory-script-verify-flag (P2MR key does not match leaf key commitment) |
 | 23 | N4 signed wrong input amount | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 24 | N5 signed wrong input index | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 25 | N6 signed for another chain (genesis) | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 26 | N7 control block not a multiple of 32 bytes | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
 | 27 | N8 wrong control byte (0xc0) | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
-| 28 | N9 high-s P-521 signature | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 28 | N9 high-s secp256k1 signature (n - s) | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 29 | N10 SPHINCS+ signature bit flip | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
-| 30 | N11 P-521 signature r bit flip | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 30 | N11 secp256k1 signature r bit flip | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 31 | N12 extra wrong sibling (root mismatch) | PASS | 64: non-mandatory-script-verify-flag (P2MR Merkle path does not reconstruct the output root) |
 | 32 | N13 SHRINCS (0x54) leaf rejected: no pinned verifier | PASS | 64: non-mandatory-script-verify-flag (P2MR suite unknown/disabled or key/signature length wrong) |
 | 33 | N14 reordered suites in leaf body | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
@@ -113,34 +113,29 @@ bound alone, and CPU is single-threaded signature verification at the median tim
 
 | Spend (1 output) | Inputs | Total bytes | Stripped | Witness | Weight | vsize | Txs per 4 MWU block | Verify CPU per tx (µs, median) | Verify CPU per full block |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| P2WPKH (witness v0, secp256k1) | 1 | 194 | 85 | 109 | 449 | 113 | 8908 | 29 | 0.26 s |
-| P2MR P (single leaf) | 1 | 326 | 85 | 241 | 581 | 146 | 6884 | 1261 | 8.68 s |
-| P2MR F (single leaf) | 1 | 3204 | 85 | 3119 | 3459 | 865 | 1156 | 60 | 0.07 s |
-| P2MR H (single leaf) | 1 | 8017 | 85 | 7932 | 8272 | 2068 | 483 | 253 | 0.12 s |
-| P2MR PF (single leaf) | 1 | 3438 | 85 | 3353 | 3693 | 924 | 1083 | 1321 | 1.43 s |
-| P2MR PH (single leaf) | 1 | 8251 | 85 | 8166 | 8506 | 2127 | 470 | 1514 | 0.71 s |
-| P2MR FH (single leaf) | 1 | 11129 | 85 | 11044 | 11384 | 2846 | 351 | 313 | 0.11 s |
-| P2MR PFH (single leaf) | 1 | 11363 | 85 | 11278 | 11618 | 2905 | 344 | 1574 | 0.54 s |
-| P2MR OR(P,H) via P path | 1 | 358 | 85 | 273 | 613 | 154 | 6525 | 1261 | 8.23 s |
-| P2MR OR(P,H) via H path | 1 | 8049 | 85 | 7964 | 8304 | 2076 | 481 | 253 | 0.12 s |
-| P2MR PH leaf in 5-leaf tree (path 2) | 1 | 8315 | 85 | 8230 | 8570 | 2143 | 466 | 1514 | 0.71 s |
-| P2MR P x2 inputs | 2 | 606 | 126 | 480 | 984 | 246 | 4065 | 2522 | 10.25 s |
+| P2WPKH (witness v0, secp256k1) | 1 | 195 | 85 | 110 | 450 | 113 | 8888 | 29 | 0.26 s |
+| P2MR K (single leaf) | 1 | 224 | 85 | 139 | 479 | 120 | 8350 | 29 | 0.24 s |
+| P2MR F (single leaf) | 1 | 3204 | 85 | 3119 | 3459 | 865 | 1156 | 62 | 0.07 s |
+| P2MR H (single leaf) | 1 | 8017 | 85 | 7932 | 8272 | 2068 | 483 | 267 | 0.13 s |
+| P2MR KF (single leaf) | 1 | 3336 | 85 | 3251 | 3591 | 898 | 1113 | 91 | 0.10 s |
+| P2MR KH (single leaf) | 1 | 8149 | 85 | 8064 | 8404 | 2101 | 475 | 297 | 0.14 s |
+| P2MR FH (single leaf) | 1 | 11129 | 85 | 11044 | 11384 | 2846 | 351 | 329 | 0.12 s |
+| P2MR KFH (single leaf) | 1 | 11261 | 85 | 11176 | 11516 | 2879 | 347 | 358 | 0.12 s |
+| P2MR OR(K,H) via K path | 1 | 256 | 85 | 171 | 511 | 128 | 7827 | 29 | 0.23 s |
+| P2MR OR(K,H) via H path | 1 | 8049 | 85 | 7964 | 8304 | 2076 | 481 | 267 | 0.13 s |
+| P2MR KH leaf in 5-leaf tree (path 2) | 1 | 8213 | 85 | 8128 | 8468 | 2117 | 472 | 297 | 0.14 s |
+| P2MR K x2 inputs | 2 | 402 | 126 | 276 | 780 | 195 | 5128 | 59 | 0.30 s |
 
-### 3.3 Signature verification cost (`p2mr_falcon_padding_and_timing`, 101 runs, 3 repetitions)
+### 3.3 Signature verification cost (`p2mr_falcon_padding_and_timing`, 101 runs; medians within 7% over 4 runs)
 
 | Suite | Public key (B) | Signature (B) | Verify median (µs) | Verify p99 (µs) | Relative to secp256k1 |
 |---|---:|---:|---:|---:|---:|
-| secp256k1 ECDSA (legacy, libsecp256k1) | 33 | 70–72 (DER) | 28.8 | 46.5 | 1.0× |
-| P · ECDSA P-521 + SHA-512 (OpenSSL) | 67 | 132 | 1261.1 | 1552.9 | 43.8× |
-| F · Falcon-padded-1024 (liboqs) | 1793 | 1280 | 59.9 | 71.5 | 2.1× |
-| H · SPHINCS+-SHA2-128s-simple (liboqs) | 32 | 7856 | 253.1 | 329.8 | 8.8× |
+| secp256k1 ECDSA, DER (legacy P2PKH path) | 33 | 70–72 (DER) | 29.3 | 49.4 | 1.0× |
+| K · secp256k1 ECDSA, 64-byte compact, strict low-S (libsecp256k1) | 33 | 64 | 29.3 | 54.4 | 1.0× |
+| F · Falcon-padded-1024 (liboqs) | 1793 | 1280 | 61.9 | 112.5 | 2.1× |
+| H · SPHINCS+-SHA2-128s-simple (liboqs) | 32 | 7856 | 267.3 | 339.6 | 9.1× |
 
-**Implication.** P-521 through OpenSSL is the most expensive component, not the PQ schemes.
-A block filled with P-only (or OR-tree P-path) spends needs about **8–10 s** of single-threaded
-verification per one-minute block, against about 0.26 s for P2WPKH. Consensus needs a per-suite
-validation-weight budget, similar to the BIP 342 sigops budget, before any mainnet consideration.
-Note that OpenSSL 1.1.1 on aarch64 uses a generic P-521 implementation. A constant-time optimised implementation
-would be faster, but it has to be specified and measured.
+**Implication.** K costs the same as today's secp256k1 verification, Falcon about 2× and the SPHINCS+ stand-in about 9× per signature. At the weight limit every policy needs well under a second of single-threaded signature verification per block. Byte size, not CPU, is the limiting factor for PQ spends. An earlier revision used P-521 through OpenSSL, which measured 1,261 µs per verification (44× secp256k1), or about 8.7 s per block of P-only spends. That is why the classical leg is now secp256k1.
 
 ### 3.4 Compatibility with unmodified v1.14.9 nodes
 

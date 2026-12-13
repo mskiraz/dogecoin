@@ -8,7 +8,7 @@ This module does not share code with the C++ verifier. It is used by the
 functional tests to build and sign real regtest transactions.
 
 Suites (private test fixtures, never mainnet identifiers):
-  P = 0x51  ECDSA secp521r1 over SHA-512(SpendMsg)   (python3-cryptography)
+  K = 0x50  ECDSA secp256k1, 64-byte compact r||s, low-S, signs SpendMsg  (python3-cryptography)
   F = 0x53  Falcon-padded-1024                        (liboqs via ctypes)
   S = 0x54  SHRINCS: no pinned verifier, rejected by the prototype
   H = 0x55  SPHINCS+-SHA2-128s-simple: regtest stand-in for a hash-based suite
@@ -16,16 +16,14 @@ Suites (private test fixtures, never mainnet identifiers):
 
 import ctypes
 import hashlib
-import re
 import struct
-import subprocess
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 
-SUITE_P, SUITE_F, SUITE_S, SUITE_H = 0x51, 0x53, 0x54, 0x55
-SUITE_NAMES = {SUITE_P: "P", SUITE_F: "F", SUITE_S: "S", SUITE_H: "H"}
+SUITE_K, SUITE_F, SUITE_S, SUITE_H = 0x50, 0x53, 0x54, 0x55
+SUITE_NAMES = {SUITE_K: "K", SUITE_F: "F", SUITE_S: "S", SUITE_H: "H"}
 LEAF_VERSION = 0xd0
 CONTROL_BYTE = 0xd1
 
@@ -108,34 +106,28 @@ def sign_message(suite, commit, digest):
 # Signers
 # --------------------------------------------------------------------------
 
-def _p521_order():
-    out = subprocess.check_output(["openssl", "ecparam", "-name", "secp521r1", "-param_enc", "explicit",
-                                   "-text", "-noout"]).decode()
-    m = re.search(r"Order:\s*\n((?:\s+[0-9a-f:]+\n)+)", out)
-    return int(re.sub(r"[\s:]", "", m.group(1)), 16)
+SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 
 
-P521_N = _p521_order()
-
-
-class P521Key:
-    suite = SUITE_P
+class K1Key:
+    """Suite K: secp256k1 ECDSA over the 32-byte SpendMsg itself (no extra hash)."""
+    suite = SUITE_K
 
     def __init__(self):
-        self.sk = ec.generate_private_key(ec.SECP521R1(), default_backend())
+        self.sk = ec.generate_private_key(ec.SECP256K1(), default_backend())
         self.pk = self.sk.public_key().public_bytes(serialization.Encoding.X962,
                                                     serialization.PublicFormat.CompressedPoint)
-        assert len(self.pk) == 67
+        assert len(self.pk) == 33
 
     def sign(self, msg, high_s=False):
-        digest = hashlib.sha512(msg).digest()
-        der = self.sk.sign(digest, ec.ECDSA(utils.Prehashed(hashes.SHA512())))
+        assert len(msg) == 32
+        der = self.sk.sign(msg, ec.ECDSA(utils.Prehashed(hashes.SHA256())))
         r, s = utils.decode_dss_signature(der)
-        if s > P521_N // 2:
-            s = P521_N - s
+        if s > SECP256K1_N // 2:
+            s = SECP256K1_N - s
         if high_s:
-            s = P521_N - s
-        return r.to_bytes(66, "big") + s.to_bytes(66, "big")
+            s = SECP256K1_N - s
+        return r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
 
 _oqs = ctypes.CDLL("liboqs.so")
@@ -181,6 +173,6 @@ def witness_for(leaf, path, digest, tamper=None):
     items = []
     for k in leaf.signers:
         msg = sign_message(k.suite, key_commitment(k.suite, k.pk), digest)
-        sig = k.sign(msg, high_s=True) if (tamper == "high_s" and k.suite == SUITE_P) else k.sign(msg)
+        sig = k.sign(msg, high_s=True) if (tamper == "high_s" and k.suite == SUITE_K) else k.sign(msg)
         items += [k.pk, sig]
     return items + [leaf.body, bytes([CONTROL_BYTE]) + b"".join(path)]

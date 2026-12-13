@@ -17,11 +17,6 @@
 #include "pubkey.h"
 #include "utilstrencodings.h"
 
-#include <openssl/bn.h>
-#include <openssl/ec.h>
-#include <openssl/ecdsa.h>
-#include <openssl/obj_mac.h>
-#include <openssl/sha.h>
 #ifdef ENABLE_LIBOQS
 #include <oqs/oqs.h>
 #endif
@@ -41,34 +36,32 @@ struct Signer {
     virtual ~Signer() {}
 };
 
-struct P521Signer : Signer {
-    EC_KEY* key;
-    P521Signer()
+//! K: secp256k1 ECDSA, 64-byte compact r||s (libsecp256k1 signs in lower-S form).
+struct K1Signer : Signer {
+    CKey key;
+    K1Signer()
     {
-        suite = P2MR_SUITE_P521;
-        key = EC_KEY_new_by_curve_name(NID_secp521r1);
-        BOOST_REQUIRE(EC_KEY_generate_key(key) == 1);
-        pk.resize(67);
-        BOOST_REQUIRE(EC_POINT_point2oct(EC_KEY_get0_group(key), EC_KEY_get0_public_key(key),
-                                         POINT_CONVERSION_COMPRESSED, pk.data(), pk.size(), NULL) == 67);
+        suite = P2MR_SUITE_SECP256K1;
+        key.MakeNewKey(true);
+        CPubKey pub = key.GetPubKey();
+        pk.assign(pub.begin(), pub.end());
     }
-    ~P521Signer() { EC_KEY_free(key); }
     bytes_t Sign(const uint256& msg, bool highS = false) const
     {
-        unsigned char d[64];
-        SHA512(msg.begin(), 32, d);
-        ECDSA_SIG* sig = ECDSA_do_sign(d, 64, key);
-        const BIGNUM *r, *s;
-        ECDSA_SIG_get0(sig, &r, &s);
-        const BIGNUM* n = EC_GROUP_get0_order(EC_KEY_get0_group(key));
-        BIGNUM* half = BN_new(); BN_rshift1(half, n);
-        BIGNUM* s2 = BN_dup(s);
-        if (BN_cmp(s2, half) > 0) BN_sub(s2, n, s2);
-        if (highS) BN_sub(s2, n, s2);
-        bytes_t out(132);
-        BN_bn2binpad(r, out.data(), 66);
-        BN_bn2binpad(s2, out.data() + 66, 66);
-        BN_free(half); BN_free(s2); ECDSA_SIG_free(sig);
+        std::vector<unsigned char> rec;
+        BOOST_REQUIRE(key.SignCompact(msg, rec) && rec.size() == 65);
+        bytes_t out(rec.begin() + 1, rec.end());
+        if (highS) {
+            // s' = n - s (big-endian, 32 bytes)
+            static const unsigned char N[32] = {0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xfe,
+                                                0xba,0xae,0xdc,0xe6,0xaf,0x48,0xa0,0x3b,0xbf,0xd2,0x5e,0x8c,0xd0,0x36,0x41,0x41};
+            int borrow = 0;
+            for (int i = 31; i >= 0; i--) {
+                int d = (int)N[i] - (int)out[32 + i] - borrow;
+                borrow = d < 0;
+                out[32 + i] = (unsigned char)(d + (borrow ? 256 : 0));
+            }
+        }
         return out;
     }
 };
@@ -150,7 +143,7 @@ bool Verify(const Spend& sp, const std::vector<const Signer*>& signers, unsigned
     for (const Signer* s : signers) {
         uint256 msg = P2MRSignMessage(s->suite, P2MRKeyCommitment(s->suite, s->pk), D);
         stack.push_back(s->pk);
-        stack.push_back(s->Sign(msg, mutate == 1 && s->suite == P2MR_SUITE_P521));
+        stack.push_back(s->Sign(msg, mutate == 1 && s->suite == P2MR_SUITE_SECP256K1));
     }
     stack.push_back(sp.body);
     stack.push_back(bytes_t(1, P2MR_CONTROL_BYTE));
@@ -172,38 +165,54 @@ BOOST_FIXTURE_TEST_SUITE(p2mr_tests, BasicTestingSetup)
 // DIP Appendix B.3: the C++ helpers must reproduce the published vectors.
 BOOST_AUTO_TEST_CASE(p2mr_appendix_b_vectors)
 {
-    bytes_t pkP(67, 'p'), pkS(48, 's');
-    bytes_t entryP(1, 0x51), entryS(1, 0x54);
-    uint256 cP = P2MRKeyCommitment(0x51, pkP), cS = P2MRKeyCommitment(0x54, pkS);
-    entryP.insert(entryP.end(), cP.begin(), cP.end());
+    bytes_t pkK(33, 'k'), pkS(48, 's');
+    bytes_t entryK(1, 0x50), entryS(1, 0x54);
+    uint256 cK = P2MRKeyCommitment(0x50, pkK), cS = P2MRKeyCommitment(0x54, pkS);
+    entryK.insert(entryK.end(), cK.begin(), cK.end());
     entryS.insert(entryS.end(), cS.begin(), cS.end());
-    bytes_t body(1, 2); body.insert(body.end(), entryP.begin(), entryP.end()); body.insert(body.end(), entryS.begin(), entryS.end());
-    bytes_t bodyP(1, 1); bodyP.insert(bodyP.end(), entryP.begin(), entryP.end());
+    bytes_t body(1, 2); body.insert(body.end(), entryK.begin(), entryK.end()); body.insert(body.end(), entryS.begin(), entryS.end());
+    bytes_t bodyK(1, 1); bodyK.insert(bodyK.end(), entryK.begin(), entryK.end());
     bytes_t bodyS(1, 1); bodyS.insert(bodyS.end(), entryS.begin(), entryS.end());
-    uint256 PS = P2MRLeafHash(body), LP = P2MRLeafHash(bodyP), LS = P2MRLeafHash(bodyS);
-    uint256 OR = P2MRBranchHash(LP, LS);
-    BOOST_CHECK(OR == P2MRBranchHash(LS, LP));
-    BOOST_CHECK_EQUAL(HexStr(body), "0251e9db6fde584227f2f5bff9afd09b2d8013b88046d6f59d3154f97a73eb736b7f54fc8c943dfe2b8a95b3fd17307e4bcf50c101cf8c1508427d733bb2d5b296706a");
-    BOOST_CHECK_EQUAL(HexStr(P2MRScript(PS)), "522041faa0ee71c6ae9d9d4014901c26e769afca5526b0b5741bef759520b0660ea7");
-    BOOST_CHECK_EQUAL(HexStr(P2MRScript(OR)), "522026e1ff4aa47a8fb556002c37b7e122828a628b2972c121ab2069a4288c02de20");
+    uint256 KS = P2MRLeafHash(body), LK = P2MRLeafHash(bodyK), LS = P2MRLeafHash(bodyS);
+    uint256 OR = P2MRBranchHash(LK, LS);
+    BOOST_CHECK(OR == P2MRBranchHash(LS, LK));
+    BOOST_CHECK_EQUAL(HexStr(body), "02501e21c668b50b59b80df68cdde5649c2663bc3a4b3d5725d9dbadc7105393f1a254fc8c943dfe2b8a95b3fd17307e4bcf50c101cf8c1508427d733bb2d5b296706a");
+    BOOST_CHECK_EQUAL(HexStr(P2MRScript(KS)), "5220d1ee780e270b9cffbbfa1a96456fdfcdae7717c8914597cd7ddd85a2b2153ec7");
+    BOOST_CHECK_EQUAL(HexStr(P2MRScript(OR)), "522080dcf8c4cb20d7df09d163b9aa3be94c673066baa5378b54753c0fa5fc83c34e");
     BOOST_CHECK_EQUAL("d1" + HexStr(LS), "d1ac7f9e17b381bebc2a54d1d9aa54d7aa697ac2c46cdfe75a0476fb3225471a82");
-    BOOST_CHECK_EQUAL("d1" + HexStr(LP), "d10cbd451a472910fd77f02b223b798853e61f04b3752b7a4bfa98ef64ca7b23a5");
+    BOOST_CHECK_EQUAL("d1" + HexStr(LK), "d1e71310073da8278cc93ed4e1e7575aef76b6298342de50426b7d5e72eaa36623");
 }
 
 // Same call CScriptCheck makes from ConnectBlock with block flags.
 BOOST_AUTO_TEST_CASE(p2mr_consensus_path)
 {
-    P521Signer p;
+    K1Signer p;
     std::vector<const Signer*> sP{&p};
     Spend sp = MakeSpend(sP);
     ScriptError err;
     BOOST_CHECK(Verify(sp, sP, BLOCK_FLAGS, &err));
-    BOOST_CHECK(!Verify(sp, sP, BLOCK_FLAGS, &err, 1)); // high-s
+    BOOST_CHECK(!Verify(sp, sP, BLOCK_FLAGS, &err, 1)); // high-s (n - s) rejected, not normalized
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_SIG);
     BOOST_CHECK(!Verify(sp, sP, BLOCK_FLAGS, &err, 2)); // corrupted r
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_SIG);
     BOOST_CHECK(!Verify(sp, sP, BLOCK_FLAGS, &err, 3)); // output changed after signing
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_SIG);
+
+    // Suite K encoding edge cases, directly against the verifier.
+    {
+        uint256 m = uint256S("0xabcdef");
+        bytes_t good = p.Sign(m);
+        BOOST_CHECK(PQVerifySignature(P2MR_SUITE_SECP256K1, p.pk, good, m));
+        BOOST_CHECK(!PQVerifySignature(P2MR_SUITE_SECP256K1, p.pk, p.Sign(m, true), m));   // high-S
+        bytes_t rOverflow = good; std::fill(rOverflow.begin(), rOverflow.begin() + 32, 0xff);
+        BOOST_CHECK(!PQVerifySignature(P2MR_SUITE_SECP256K1, p.pk, rOverflow, m));         // r >= n
+        bytes_t sZero = good; std::fill(sZero.begin() + 32, sZero.end(), 0x00);
+        BOOST_CHECK(!PQVerifySignature(P2MR_SUITE_SECP256K1, p.pk, sZero, m));             // s == 0
+        CPubKey full = p.key.GetPubKey(); full.Decompress();
+        BOOST_CHECK(!PQVerifySignature(P2MR_SUITE_SECP256K1, bytes_t(full.begin(), full.end()), good, m)); // uncompressed
+        bytes_t der; BOOST_REQUIRE(p.key.Sign(m, der));
+        BOOST_CHECK(!PQVerifySignature(P2MR_SUITE_SECP256K1, p.pk, der, m));               // DER not accepted
+    }
 
     // Before stage 2 (no P2MR flag) a v2 program is unknown-version: any witness passes,
     // which is why wallets must not fund P2MR before activation.
@@ -227,7 +236,7 @@ BOOST_AUTO_TEST_CASE(p2mr_consensus_path)
 #ifdef ENABLE_LIBOQS
 BOOST_AUTO_TEST_CASE(p2mr_falcon_padding_and_timing)
 {
-    P521Signer p;
+    K1Signer p;
     OQSSigner f(P2MR_SUITE_FALCON, OQS_SIG_alg_falcon_padded_1024);
     OQSSigner h(P2MR_SUITE_SLHDSA, OQS_SIG_alg_sphincs_sha2_128s_simple);
 
