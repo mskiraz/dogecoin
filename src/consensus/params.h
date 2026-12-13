@@ -8,6 +8,7 @@
 #define BITCOIN_CONSENSUS_PARAMS_H
 
 #include "uint256.h"
+#include <limits>
 #include <map>
 #include <string>
 
@@ -47,6 +48,11 @@ struct Params {
     /** Block height and hash at which BIP34 becomes active */
     int BIP34Height;
     uint256 BIP34Hash;
+    /** PQ prototype: first height at which native witness (stage 1) is enforced.
+     *  std::numeric_limits<int>::max() means never (mainnet/testnet). */
+    int SegwitHeight = std::numeric_limits<int>::max();
+    /** PQ prototype: first height at which P2MR witness v2 rules (stage 2) apply. */
+    int P2MRHeight = std::numeric_limits<int>::max();
     /** Block height at which BIP65 becomes active */
     int BIP65Height;
     /** Block height at which BIP66 becomes active */

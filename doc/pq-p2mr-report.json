@@ -1,0 +1,315 @@
+{
+  "cases": [
+    {
+      "case": "A1 witness tx before stage 1 rejected",
+      "result": "PASS",
+      "detail": "64: no-witness-yet"
+    },
+    {
+      "case": "B1 native P2WPKH fund+spend after stage 1",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "B3 pre-stage-2 v2 spend is non-standard on default policy",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (Witness version reserved for soft-fork upgrades)"
+    },
+    {
+      "case": "C0 identical v2 program created at H-1 and H",
+      "result": "PASS",
+      "detail": "heights 199 and 200"
+    },
+    {
+      "case": "C1 coin created at H: empty witness rejected by P2MR rule",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+    },
+    {
+      "case": "C2 coin created at H-1 keeps legacy unknown-version semantics (mined)",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C3 spend single-leaf P",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C3 spend single-leaf F",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C3 spend single-leaf H",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C3 spend single-leaf PF",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C3 spend single-leaf PH",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C3 spend single-leaf FH",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C3 spend single-leaf PFH",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C4 OR(P,H) tree spend via P path",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C4 OR(P,H) tree spend via H path",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C5 5-leaf tree, PH leaf at depth 2",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C6 fund and spend in the same block",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "C7a witnesses swapped between inputs",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "C7b two P2MR inputs, index-bound signatures",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "N1 missing one signature (PFH, 2 of 3)",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+    },
+    {
+      "case": "N2 extra witness item",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+    },
+    {
+      "case": "N3 substituted P key",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR key does not match leaf key commitment)"
+    },
+    {
+      "case": "N4 signed wrong input amount",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "N5 signed wrong input index",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "N6 signed for another chain (genesis)",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "N7 control block not a multiple of 32 bytes",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+    },
+    {
+      "case": "N8 wrong control byte (0xc0)",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+    },
+    {
+      "case": "N9 high-s P-521 signature",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "N10 SPHINCS+ signature bit flip",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "N11 P-521 signature r bit flip",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "N12 extra wrong sibling (root mismatch)",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR Merkle path does not reconstruct the output root)"
+    },
+    {
+      "case": "N13 SHRINCS (0x54) leaf rejected: no pinned verifier",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR suite unknown/disabled or key/signature length wrong)"
+    },
+    {
+      "case": "N14 reordered suites in leaf body",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+    },
+    {
+      "case": "N15 rejected spends absent from mempools",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "R1 invalidate block H: tip below activation",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "R2 reconsider: original tip restored",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "R3 reindex replays every P2MR block to the same tip",
+      "result": "PASS",
+      "detail": ""
+    },
+    {
+      "case": "L1 unmodified v1.14.9 without NODE_WITNESS (mainnet-like) follows the chain",
+      "result": "PASS",
+      "detail": "height 227"
+    },
+    {
+      "case": "L2 unmodified v1.14.9 WITH NODE_WITNESS (regtest default) rejects first witness block",
+      "result": "PASS",
+      "detail": "stuck at height 149 (debug.log: unexpected-witness)"
+    }
+  ],
+  "sizes": [
+    {
+      "policy": "P2WPKH (witness v0, secp256k1)",
+      "inputs": 1,
+      "total_bytes": 194,
+      "stripped_bytes": 85,
+      "witness_bytes": 109,
+      "weight": 449,
+      "vsize": 113
+    },
+    {
+      "policy": "P2MR P (single leaf)",
+      "inputs": 1,
+      "total_bytes": 326,
+      "stripped_bytes": 85,
+      "witness_bytes": 241,
+      "weight": 581,
+      "vsize": 146
+    },
+    {
+      "policy": "P2MR F (single leaf)",
+      "inputs": 1,
+      "total_bytes": 3204,
+      "stripped_bytes": 85,
+      "witness_bytes": 3119,
+      "weight": 3459,
+      "vsize": 865
+    },
+    {
+      "policy": "P2MR H (single leaf)",
+      "inputs": 1,
+      "total_bytes": 8017,
+      "stripped_bytes": 85,
+      "witness_bytes": 7932,
+      "weight": 8272,
+      "vsize": 2068
+    },
+    {
+      "policy": "P2MR PF (single leaf)",
+      "inputs": 1,
+      "total_bytes": 3438,
+      "stripped_bytes": 85,
+      "witness_bytes": 3353,
+      "weight": 3693,
+      "vsize": 924
+    },
+    {
+      "policy": "P2MR PH (single leaf)",
+      "inputs": 1,
+      "total_bytes": 8251,
+      "stripped_bytes": 85,
+      "witness_bytes": 8166,
+      "weight": 8506,
+      "vsize": 2127
+    },
+    {
+      "policy": "P2MR FH (single leaf)",
+      "inputs": 1,
+      "total_bytes": 11129,
+      "stripped_bytes": 85,
+      "witness_bytes": 11044,
+      "weight": 11384,
+      "vsize": 2846
+    },
+    {
+      "policy": "P2MR PFH (single leaf)",
+      "inputs": 1,
+      "total_bytes": 11363,
+      "stripped_bytes": 85,
+      "witness_bytes": 11278,
+      "weight": 11618,
+      "vsize": 2905
+    },
+    {
+      "policy": "P2MR OR(P,H) via P path",
+      "inputs": 1,
+      "total_bytes": 358,
+      "stripped_bytes": 85,
+      "witness_bytes": 273,
+      "weight": 613,
+      "vsize": 154
+    },
+    {
+      "policy": "P2MR OR(P,H) via H path",
+      "inputs": 1,
+      "total_bytes": 8049,
+      "stripped_bytes": 85,
+      "witness_bytes": 7964,
+      "weight": 8304,
+      "vsize": 2076
+    },
+    {
+      "policy": "P2MR PH leaf in 5-leaf tree (path 2)",
+      "inputs": 1,
+      "total_bytes": 8315,
+      "stripped_bytes": 85,
+      "witness_bytes": 8230,
+      "weight": 8570,
+      "vsize": 2143
+    },
+    {
+      "policy": "P2MR P x2 inputs",
+      "inputs": 2,
+      "total_bytes": 606,
+      "stripped_bytes": 126,
+      "witness_bytes": 480,
+      "weight": 984,
+      "vsize": 246
+    }
+  ],
+  "legacy": {
+    "node2_height": 227,
+    "node3_height": 149,
+    "node3_invalid_tips": 0,
+    "best_height": 227
+  }
+}

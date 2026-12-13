@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "sigcache.h"
+#include "script/pqverify.h"
 
 #include "memusage.h"
 #include "pubkey.h"
@@ -112,4 +113,10 @@ bool CachingTransactionSignatureChecker::VerifySignature(const std::vector<unsig
     if (store)
         signatureCache.Set(entry);
     return true;
+}
+
+bool CachingTransactionSignatureChecker::CheckP2MRSignature(unsigned char suite, const std::vector<unsigned char>& pubkey, const std::vector<unsigned char>& sig, const uint256& msg) const
+{
+    // PQ prototype: no signature cache for P2MR yet.
+    return PQVerifySignature(suite, pubkey, sig, msg);
 }

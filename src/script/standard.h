@@ -52,6 +52,7 @@ enum txnouttype
     TX_MULTISIG,
     TX_NULL_DATA,
     TX_WITNESS_V0_SCRIPTHASH,
+    TX_WITNESS_V2_P2MR, //!< PQ prototype: OP_2 <32-byte Merkle root>
     TX_WITNESS_V0_KEYHASH,
 };
 

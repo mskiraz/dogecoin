@@ -1,0 +1,6 @@
+FROM doge-pq-build
+RUN git clone -q --depth 1 --branch 0.12.0 https://github.com/open-quantum-safe/liboqs.git /opt/liboqs-src \
+ && cmake -S /opt/liboqs-src -B /opt/liboqs-build -GNinja -DCMAKE_INSTALL_PREFIX=/usr/local -DBUILD_SHARED_LIBS=ON \
+      -DOQS_BUILD_ONLY_LIB=ON -DOQS_MINIMAL_BUILD="SIG_falcon_padded_1024;SIG_sphincs_sha2_128s_simple" \
+ && ninja -C /opt/liboqs-build install && ldconfig
+RUN apt-get update && apt-get install -y --no-install-recommends python3-cryptography && rm -rf /var/lib/apt/lists/*

@@ -41,6 +41,7 @@
 #include "warnings.h"
 
 #include <atomic>
+#include <limits>
 #include <sstream>
 
 #include <boost/algorithm/string/replace.hpp>
@@ -980,6 +981,10 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         if (!Params().RequireStandard()) {
             scriptVerifyFlags = GetArg("-promiscuousmempoolflags", scriptVerifyFlags);
         }
+        // PQ prototype: once P2MR is active for the next block, enforce it in
+        // the mempool too (also for the mandatory re-check below).
+        const bool fP2MRNext = IsP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1));
+        if (fP2MRNext) scriptVerifyFlags |= SCRIPT_VERIFY_P2MR;
 
         // Check against previous transactions
         // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -1006,7 +1011,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         // There is a similar check in CreateNewBlock() to prevent creating
         // invalid blocks, however allowing such transactions into the mempool
         // can be exploited as a DoS attack.
-        if (!CheckInputs(tx, state, view, true, MANDATORY_SCRIPT_VERIFY_FLAGS, true, txdata))
+        if (!CheckInputs(tx, state, view, true, MANDATORY_SCRIPT_VERIFY_FLAGS | (fP2MRNext ? SCRIPT_VERIFY_P2MR : 0), true, txdata))
         {
             return error("%s: BUG! PLEASE REPORT THIS! ConnectInputs failed against MANDATORY but not STANDARD flags %s, %s",
                 __func__, hash.ToString(), FormatStateMessage(state));
@@ -1479,13 +1484,33 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
         // Of course, if an assumed valid block is invalid due to false scriptSigs
         // this optimization would allow an invalid chain to be accepted.
         if (fScriptChecks) {
+            if ((flags & SCRIPT_VERIFY_P2MR) && !txdata.fP2MRReady) {
+                // PQ prototype: the P2MR digest commits to every spent output.
+                std::vector<CTxOut> vSpent;
+                vSpent.reserve(tx.vin.size());
+                for (const CTxIn& txin : tx.vin) {
+                    const CCoins* c = inputs.AccessCoins(txin.prevout.hash);
+                    assert(c && c->IsAvailable(txin.prevout.n));
+                    vSpent.push_back(c->vout[txin.prevout.n]);
+                }
+                txdata.InitP2MR(tx, vSpent, Params().GenesisBlock().GetHash());
+            }
+            const int nP2MRHeight = Params().GetConsensus(0).P2MRHeight;
             for (unsigned int i = 0; i < tx.vin.size(); i++) {
                 const COutPoint &prevout = tx.vin[i].prevout;
                 const CCoins* coins = inputs.AccessCoins(prevout.hash);
                 assert(coins);
 
+                // PQ prototype (DIP section 5.3): only outputs created at or after
+                // the P2MR activation height are P2MR outputs. Earlier lookalike
+                // witness v2 programs keep their previous semantics.
+                unsigned int nInputFlags = flags;
+                if ((flags & SCRIPT_VERIFY_P2MR) && (int)coins->nHeight < nP2MRHeight) {
+                    nInputFlags &= ~SCRIPT_VERIFY_P2MR;
+                }
+
                 // Verify signature
-                CScriptCheck check(*coins, tx, i, flags, cacheStore, &txdata);
+                CScriptCheck check(*coins, tx, i, nInputFlags, cacheStore, &txdata);
                 if (pvChecks) {
                     pvChecks->push_back(CScriptCheck());
                     check.swap(pvChecks->back());
@@ -1498,7 +1523,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                         // avoid splitting the network between upgraded and
                         // non-upgraded nodes.
                         CScriptCheck check2(*coins, tx, i,
-                                flags & ~STANDARD_NOT_MANDATORY_VERIFY_FLAGS, cacheStore, &txdata);
+                                nInputFlags & ~STANDARD_NOT_MANDATORY_VERIFY_FLAGS, cacheStore, &txdata);
                         if (check2())
                             return state.Invalid(false, REJECT_NONSTANDARD, strprintf("non-mandatory-script-verify-flag (%s)", ScriptErrorString(check.GetScriptError())));
                     }
@@ -1914,6 +1939,11 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     if (IsWitnessEnabled(pindex->pprev, consensus)) {
         flags |= SCRIPT_VERIFY_WITNESS;
         flags |= SCRIPT_VERIFY_NULLDUMMY;
+    }
+
+    // PQ prototype stage 2: P2MR witness v2 rules.
+    if (IsP2MREnabled(pindex->pprev, consensus)) {
+        flags |= SCRIPT_VERIFY_P2MR;
     }
 
     int64_t nTime2 = GetTimeMicros(); nTimeForks += nTime2 - nTime1;
@@ -3001,10 +3031,20 @@ bool CheckBlock(const CBlock& block, CValidationState& state, bool fCheckPOW, bo
 
 bool IsWitnessEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params)
 {
-    // Dogecoin: Disable SegWit
-    return false;
-    // LOCK(cs_main);
-    // return (VersionBitsState(pindexPrev, params, Consensus::DEPLOYMENT_SEGWIT, versionbitscache) == THRESHOLD_ACTIVE);
+    // Dogecoin: SegWit is disabled on mainnet and testnet (SegwitHeight == INT_MAX).
+    // PQ prototype: regtest may enable it from a fixed height (-segwitheight).
+    // BIP9 cannot be used as-is: Dogecoin keeps the AuxPoW chain ID in the high
+    // version bits, so the BIP9 top-bits pattern 001 never matches.
+    if (pindexPrev == NULL || params.SegwitHeight == std::numeric_limits<int>::max())
+        return false;
+    return pindexPrev->nHeight + 1 >= params.SegwitHeight;
+}
+
+bool IsP2MREnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params)
+{
+    if (!IsWitnessEnabled(pindexPrev, params) || params.P2MRHeight == std::numeric_limits<int>::max())
+        return false;
+    return pindexPrev->nHeight + 1 >= params.P2MRHeight;
 }
 
 // Compute at which vout of the block's coinbase transaction the witness
@@ -3039,7 +3079,7 @@ std::vector<unsigned char> GenerateCoinbaseCommitment(CBlock& block, const CBloc
     std::vector<unsigned char> commitment;
     int commitpos = GetWitnessCommitmentIndex(block);
     std::vector<unsigned char> ret(32, 0x00);
-    if (consensusParams.vDeployments[Consensus::DEPLOYMENT_SEGWIT].nTimeout != 0) {
+    if (IsWitnessEnabled(pindexPrev, consensusParams)) {
         if (commitpos == -1) {
             uint256 witnessroot = BlockWitnessMerkleRoot(block, NULL);
             CHash256().Write(witnessroot.begin(), 32).Write(&ret[0], 32).Finalize(witnessroot.begin());
@@ -3161,7 +3201,9 @@ bool ContextualCheckBlock(const CBlock& block, CValidationState& state, const CB
     //   {0xaa, 0x21, 0xa9, 0xed}, and the following 32 bytes are SHA256^2(witness root, witness nonce). In case there are
     //   multiple, the last one is used.
     bool fHaveWitness = false;
-    if (VersionBitsState(pindexPrev, consensusParams, Consensus::DEPLOYMENT_SEGWIT, versionbitscache) == THRESHOLD_ACTIVE) {
+    // PQ prototype: use the same activation predicate as script validation, so
+    // block commitments and script flags can never disagree for a block.
+    if (IsWitnessEnabled(pindexPrev, consensusParams)) {
         int commitpos = GetWitnessCommitmentIndex(block);
         if (commitpos != -1) {
             bool malleated = false;

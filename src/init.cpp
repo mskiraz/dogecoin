@@ -44,6 +44,7 @@
 #include "wallet/wallet.h"
 #endif
 #include "warnings.h"
+#include <limits>
 #include <stdint.h>
 #include <stdio.h>
 #include <memory>
@@ -439,6 +440,8 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-limitdescendantcount=<n>", strprintf("Do not accept transactions if any ancestor would have <n> or more in-mempool descendants (default: %u)", DEFAULT_DESCENDANT_LIMIT));
         strUsage += HelpMessageOpt("-limitdescendantsize=<n>", strprintf("Do not accept transactions if any ancestor would have more than <n> kilobytes of in-mempool descendants (default: %u).", DEFAULT_DESCENDANT_SIZE_LIMIT));
         strUsage += HelpMessageOpt("-bip9params=deployment:start:end", "Use given start/end times for specified BIP9 deployment (regtest-only)");
+        strUsage += HelpMessageOpt("-segwitheight=<n>", "PQ prototype: enforce native witness from height n (regtest-only)");
+        strUsage += HelpMessageOpt("-p2mrheight=<n>", "PQ prototype: enforce P2MR witness v2 rules from height n (regtest-only, requires -segwitheight)");
     }
     std::string debugCategories = "addrman, alert, bench, cmpctblock, coindb, db, http, libevent, lock, mempool, mempoolrej, net, proxy, prune, rand, reindex, rpc, selectcoins, tor, zmq"; // Don't translate these and qt below
     if (mode == HMM_BITCOIN_QT)
@@ -1115,6 +1118,25 @@ bool AppInitParameterInteraction()
         std::vector<std::string> vstrReplacementModes;
         boost::split(vstrReplacementModes, strReplacementModeList, boost::is_any_of(","));
         fEnableReplacement = (std::find(vstrReplacementModes.begin(), vstrReplacementModes.end(), "fee") != vstrReplacementModes.end());
+    }
+
+    if (IsArgSet("-segwitheight") || IsArgSet("-p2mrheight")) {
+        // PQ prototype: height-based activation of native witness (stage 1)
+        // and P2MR witness v2 (stage 2). Regtest only; mainnet/testnet unchanged.
+        if (!chainparams.MineBlocksOnDemand()) {
+            return InitError("-segwitheight and -p2mrheight may only be used on regtest.");
+        }
+        const int nNever = std::numeric_limits<int>::max();
+        int64_t nSegwit = GetArg("-segwitheight", (int64_t)nNever);
+        int64_t nP2MR = GetArg("-p2mrheight", (int64_t)nNever);
+        if (nSegwit < 1 || nSegwit > nNever || nP2MR < 1 || nP2MR > nNever) {
+            return InitError("-segwitheight and -p2mrheight must be between 1 and 2147483647.");
+        }
+        if (nP2MR != nNever && nP2MR < nSegwit) {
+            return InitError("-p2mrheight requires native witness: -p2mrheight must be >= -segwitheight.");
+        }
+        UpdateRegtestPQHeights((int)nSegwit, (int)nP2MR);
+        LogPrintf("PQ prototype: SegwitHeight=%d P2MRHeight=%d\n", (int)nSegwit, (int)nP2MR);
     }
 
     if (mapMultiArgs.count("-bip9params")) {

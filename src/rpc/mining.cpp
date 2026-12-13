@@ -98,8 +98,8 @@ UniValue getnetworkhashps(const JSONRPCRequest& request)
 
 UniValue generateBlocks(std::shared_ptr<CReserveScript> coinbaseScript, int nGenerate, uint64_t nMaxTries, bool keepScript, int nMineAuxPow)
 {
-    // Dogecoin: Never mine witness tx
-    const bool fMineWitnessTx = false;
+    // Dogecoin: witness tx are only mined once IsWitnessEnabled() (never on mainnet)
+    const bool fMineWitnessTx = true;
     static const int nInnerLoopCount = 0x10000;
     int nHeightStart = 0;
     int nHeightEnd = 0;
@@ -352,8 +352,8 @@ std::string gbt_vb_name(const Consensus::DeploymentPos pos) {
 
 UniValue getblocktemplate(const JSONRPCRequest& request)
 {
-    // Dogecoin: Never mine witness tx
-    const bool fMineWitnessTx = false;
+    // Dogecoin: witness tx are only mined once IsWitnessEnabled() (never on mainnet)
+    const bool fMineWitnessTx = true;
     if (request.fHelp || request.params.size() > 1)
         throw runtime_error(
             "getblocktemplate ( TemplateRequest )\n"
@@ -1019,8 +1019,8 @@ static UniValue AuxMiningCreateBlock(const CScript& scriptPubKey)
     static std::map<CScriptID, CBlock*> curBlocks;
     static unsigned nExtraNonce = 0;
 
-    // Dogecoin: Never mine witness tx
-    const bool fMineWitnessTx = false;
+    // Dogecoin: witness tx are only mined once IsWitnessEnabled() (never on mainnet)
+    const bool fMineWitnessTx = true;
 
     /* Search for cached blocks with given scriptPubKey and assign it to pBlock
      * if we find a match. This allows for creating multiple aux templates with
@@ -1187,8 +1187,8 @@ UniValue getauxblockbip22(const JSONRPCRequest& request)
         static unsigned nExtraNonce = 0;
 
         // Update block
-        // Dogecoin: Never mine witness tx
-        const bool fMineWitnessTx = false;
+        // Dogecoin: witness tx are only mined once IsWitnessEnabled() (never on mainnet)
+        const bool fMineWitnessTx = true;
         {
             LOCK(cs_main);
             if (pindexPrev != chainActive.Tip()
