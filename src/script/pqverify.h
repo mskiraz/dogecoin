@@ -13,7 +13,7 @@
 #include <vector>
 
 /** Verify a P2MR suite signature over the 32-byte SpendMsg. Unknown or
- *  unavailable suites (e.g. SHRINCS, or Falcon without liboqs) return false. */
+ *  unavailable suites (e.g. Falcon without liboqs) return false. */
 bool PQVerifySignature(unsigned char suite, const std::vector<unsigned char>& pubkey,
                        const std::vector<unsigned char>& sig, const uint256& msg);
 

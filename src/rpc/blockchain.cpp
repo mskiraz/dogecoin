@@ -1204,6 +1204,7 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
             "        },\n"
             "     }, ...\n"
             "  ],\n"
+            "  \"nextblockrules\": {...},  (object) next-block segwit and p2mr flags on fixed-height regtest only\n"
             "  \"bip9_softforks\": {          (object) status of BIP9 softforks in progress\n"
             "     \"xxxx\" : {                (string) name of the softfork\n"
             "        \"status\": \"xxxx\",    (string) one of \"defined\", \"started\", \"locked_in\", \"active\", \"failed\"\n"
@@ -1258,7 +1259,15 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     softforks.push_back(SoftForkDesc("bip66", 3, tip, consensusParams));
     softforks.push_back(SoftForkDesc("bip65", 4, tip, consensusParams));
     BIP9SoftForkDescPushBack(bip9_softforks, "csv", consensusParams, Consensus::DEPLOYMENT_CSV);
-    BIP9SoftForkDescPushBack(bip9_softforks, "segwit", consensusParams, Consensus::DEPLOYMENT_SEGWIT);
+    const Consensus::Params& next = Params().GetConsensus(tip->nHeight + 1);
+    if (next.SegwitHeight != std::numeric_limits<int>::max()) {
+        UniValue rules(UniValue::VOBJ);
+        rules.pushKV("segwit", IsWitnessEnabled(tip, next));
+        rules.pushKV("p2mr", IsP2MREnabled(tip, next));
+        obj.pushKV("nextblockrules", rules);
+    } else {
+        BIP9SoftForkDescPushBack(bip9_softforks, "segwit", consensusParams, Consensus::DEPLOYMENT_SEGWIT);
+    }
     obj.pushKV("softforks",             softforks);
     obj.pushKV("bip9_softforks", bip9_softforks);
     obj.pushKV("warnings", GetWarnings("statusbar"));

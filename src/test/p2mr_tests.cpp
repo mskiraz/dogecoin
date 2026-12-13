@@ -7,12 +7,15 @@
 // timing.
 
 #include "chainparams.h"
+#include "hash.h"
 #include "primitives/transaction.h"
 #include "script/interpreter.h"
 #include "script/pqverify.h"
 #include "script/script.h"
 #include "script/sigcache.h"
 #include "test/test_bitcoin.h"
+#include "test/data/shrincs_vectors.h"
+#include "script/shrincs.h"
 #include "key.h"
 #include "pubkey.h"
 #include "utilstrencodings.h"
@@ -227,10 +230,56 @@ BOOST_AUTO_TEST_CASE(p2mr_consensus_path)
                               BLOCK_FLAGS, jc, &err));
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_WITNESS);
 
+    // The same wrapped v2 program keeps stage-1 semantics on earlier coins.
+    const CScript& redeem = sp.spent.scriptPubKey;
+    const uint160 id = Hash160(redeem.begin(), redeem.end());
+    const CScript wrapped = CScript() << OP_HASH160 << bytes_t(id.begin(), id.end()) << OP_EQUAL;
+    const CScript push = CScript() << bytes_t(redeem.begin(), redeem.end());
+    Spend wrappedSpend = sp;
+    wrappedSpend.spent.scriptPubKey = wrapped;
+    wrappedSpend.tx.vin[0].scriptSig = push;
+    BOOST_CHECK(Verify(wrappedSpend, sP, SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS, &err));
+    BOOST_CHECK(!Verify(wrappedSpend, sP, BLOCK_FLAGS, &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_WITNESS);
+
     // All-zero root is falsy under legacy Script: never spendable on any node.
     CTxOut zero(10 * COIN, P2MRScript(uint256()));
     BOOST_CHECK(!VerifyScript(jtx.vin[0].scriptSig, zero.scriptPubKey, &jtx.vin[0].scriptWitness, BLOCK_FLAGS, jc, &err));
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_EVAL_FALSE);
+}
+
+BOOST_AUTO_TEST_CASE(shrincs_reference_vectors)
+{
+    const bytes_t pk = ParseHex(SHRINCS_PK);
+    const uint256 msg;
+    BOOST_REQUIRE(PQSuiteAvailable(P2MR_SUITE_SHRINCS));
+    BOOST_CHECK(!VerifyShrincs(pk, bytes_t(), msg));
+    for (const char* hex : SHRINCS_SIGS) {
+        bytes_t sig = ParseHex(hex);
+        BOOST_REQUIRE_EQUAL(sig.size(), ShrincsSignatureSize(sig.front()));
+        BOOST_CHECK(PQVerifySignature(P2MR_SUITE_SHRINCS, pk, sig, msg));
+        BOOST_CHECK(!VerifyShrincs(pk, sig, uint256S("01")));
+        for (unsigned off : {0u, 16u, 32u}) {
+            bytes_t other = pk;
+            other[off] ^= 1;
+            BOOST_CHECK(!VerifyShrincs(other, sig, msg));
+        }
+        bytes_t altered = sig;
+        altered.back() ^= 1;
+        BOOST_CHECK(!VerifyShrincs(pk, altered, msg));
+        altered = sig;
+        altered.front() ^= 1;
+        BOOST_CHECK(!VerifyShrincs(pk, altered, msg));
+        if (sig[0] == 254) {
+            altered = sig;
+            altered[17] = 2;
+            BOOST_CHECK(!VerifyShrincs(pk, altered, msg));
+        }
+        sig.push_back(0);
+        BOOST_CHECK(!VerifyShrincs(pk, sig, msg));
+        sig.resize(sig.size() - 2);
+        BOOST_CHECK(!VerifyShrincs(pk, sig, msg));
+    }
 }
 
 #ifdef ENABLE_LIBOQS

@@ -10,7 +10,7 @@ functional tests to build and sign real regtest transactions.
 Suites (private test fixtures, never mainnet identifiers):
   K = 0x50  ECDSA secp256k1, 64-byte compact r||s, low-S, signs SpendMsg  (python3-cryptography)
   F = 0x53  Falcon-padded-1024                        (liboqs via ctypes)
-  S = 0x54  SHRINCS: no pinned verifier, rejected by the prototype
+  S = 0x54  SHRINCS 0.2.0 (test-only reference signer)
   H = 0x55  SPHINCS+-SHA2-128s-simple: regtest stand-in for a hash-based suite
 """
 
@@ -137,13 +137,16 @@ class _OQSKey:
     def __init__(self):
         pk = ctypes.create_string_buffer(self.pklen)
         sk = ctypes.create_string_buffer(self.sklen)
-        assert getattr(_oqs, "OQS_SIG_%s_keypair" % self.alg)(pk, sk) == 0
+        if getattr(_oqs, "OQS_SIG_%s_keypair" % self.alg)(pk, sk) != 0:
+            raise RuntimeError("Key generation failed for " + self.alg)
         self.pk, self._sk = pk.raw, sk
 
     def sign(self, msg):
         sig = ctypes.create_string_buffer(self.siglen)
         n = ctypes.c_size_t(0)
-        assert getattr(_oqs, "OQS_SIG_%s_sign" % self.alg)(sig, ctypes.byref(n), msg, ctypes.c_size_t(len(msg)), self._sk) == 0
+        sign = getattr(_oqs, "OQS_SIG_%s_sign" % self.alg)
+        if sign(sig, ctypes.byref(n), msg, ctypes.c_size_t(len(msg)), self._sk) != 0 or n.value != self.siglen:
+            raise RuntimeError("Signing failed or returned a noncanonical length for " + self.alg)
         return sig.raw[:n.value]
 
 
@@ -153,6 +156,31 @@ class FalconKey(_OQSKey):
 
 class SphincsKey(_OQSKey):
     suite, alg, pklen, sklen, siglen = SUITE_H, "sphincs_sha2_128s_simple", 32, 64, 7856
+
+
+class ShrincsKey:
+    """Disposable regtest key. Never persist or restore signer state here."""
+    suite = SUITE_S
+
+    def __init__(self, stateful=False):
+        import os
+        from .shrincs_reference import shrincs_keygen
+        self.sk, self.pk = shrincs_keygen(os.urandom(48), bytes([0, 8]))
+        self.counter = 0 if stateful else None
+
+    def sign(self, msg):
+        from .shrincs_reference import shrincs_sign, shrincs_verify
+        index = self.counter
+        if index is not None:
+            if index > 8:
+                raise ValueError("disposable test tree exhausted")
+            self.counter += 1
+        sig = shrincs_sign(msg, b"", self.sk, index, None)
+        if not isinstance(sig, bytes) or not shrincs_verify(msg, sig, b"", self.pk):
+            raise RuntimeError("reference SHRINCS signing failed")
+        if (sig[0] == 255) != (index is None):
+            raise RuntimeError("unexpected signature mode")
+        return sig
 
 
 class Leaf:

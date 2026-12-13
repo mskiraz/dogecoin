@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "interpreter.h"
+#include "script/shrincs.h"
 
 #include "primitives/transaction.h"
 #include "crypto/ripemd160.h"
@@ -1212,13 +1213,18 @@ uint256 TaggedHash(const std::string& tag, const bytes_t& data)
     return out;
 }
 
-bool P2MRSuiteSizes(unsigned char suite, size_t& pkLen, size_t& sigLen)
+bool P2MRSuiteSizes(unsigned char suite, const bytes_t& sig, size_t& pkLen, size_t& sigLen)
 {
     switch (suite) {
     case P2MR_SUITE_SECP256K1: pkLen = 33; sigLen = 64;  return true;
     case P2MR_SUITE_FALCON: pkLen = 1793; sigLen = 1280; return true;
     case P2MR_SUITE_SLHDSA: pkLen = 32;   sigLen = 7856; return true;
-    default: return false; // includes SHRINCS (0x54): no pinned spec or verifier yet
+    case P2MR_SUITE_SHRINCS:
+        if (sig.empty()) return false;
+        pkLen = 48;
+        sigLen = ShrincsSignatureSize(sig.front());
+        return true;
+    default: return false;
     }
 }
 
@@ -1310,7 +1316,7 @@ static bool VerifyP2MR(const CScriptWitness& witness, const std::vector<unsigned
         if ((int)suite <= prevSuite) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS); // strictly increasing: no duplicates, no reordering
         prevSuite = suite;
         size_t pkLen, sigLen;
-        if (!P2MRSuiteSizes(suite, pkLen, sigLen)) return set_error(serror, SCRIPT_ERR_P2MR_SUITE);
+        if (!P2MRSuiteSizes(suite, stack[2 * i + 1], pkLen, sigLen)) return set_error(serror, SCRIPT_ERR_P2MR_SUITE);
         const std::vector<unsigned char>& pk = stack[2 * i];
         const std::vector<unsigned char>& sig = stack[2 * i + 1];
         if (pk.size() != pkLen || sig.size() != sigLen) return set_error(serror, SCRIPT_ERR_P2MR_SUITE);
@@ -1663,6 +1669,10 @@ bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, const C
         // P2SH witness program
         if (flags & SCRIPT_VERIFY_WITNESS) {
             if (pubKey2.IsWitnessProgram(witnessversion, witnessprogram)) {
+                // Stage 2 covers native P2MR only. The caller clears the flag
+                // for coins created before activation, including P2SH coins.
+                if ((flags & SCRIPT_VERIFY_P2MR) && witnessversion == 2 && witnessprogram.size() == 32)
+                    return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
                 hadWitness = true;
                 if (scriptSig != CScript() << std::vector<unsigned char>(pubKey2.begin(), pubKey2.end())) {
                     // The scriptSig must be _exactly_ a single push of the redeemScript. Otherwise we

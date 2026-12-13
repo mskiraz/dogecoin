@@ -136,6 +136,7 @@ BITCOIN_CORE_H = \
   rpc/register.h \
   scheduler.h \
   script/sigcache.h \
+  script/shrincs.h \
   script/pqverify.h \
   script/sign.h \
   script/standard.h \
@@ -215,6 +216,7 @@ libdogecoin_server_a_SOURCES = \
   rpc/rawtransaction.cpp \
   rpc/server.cpp \
   script/sigcache.cpp \
+  script/shrincs.cpp \
   script/pqverify.cpp \
   script/ismine.cpp \
   timedata.cpp \

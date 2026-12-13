@@ -21,11 +21,12 @@ import os
 import time
 
 from test_framework.test_framework import BitcoinTestFramework
+from test_framework import scrypt_auxpow
 from test_framework.util import (assert_equal, start_node, connect_nodes, sync_blocks,
                                  JSONRPCException, stop_node)
 from test_framework.mininode import (CTransaction, CTxIn, CTxOut, COutPoint, CTxInWitness,
                                      FromHex, COIN)
-from test_framework.p2mr import (K1Key, FalconKey, SphincsKey, Leaf, merkle_root, p2mr_script,
+from test_framework.p2mr import (K1Key, FalconKey, SphincsKey, ShrincsKey, Leaf, merkle_root, p2mr_script,
                                  spend_digest, witness_for, leaf_body, leaf_hash, SUITE_S,
                                  key_commitment, CONTROL_BYTE)
 
@@ -71,8 +72,36 @@ class P2MRTest(BitcoinTestFramework):
 
     def mine(self, n=1):
         hashes = self.nodes[0].generate(n)
-        sync_blocks(self.nodes[0:3])
+        sync_blocks(self.nodes)
         return hashes
+
+    def mine_aux(self, name, txid, legacy_rpc):
+        """Exercise a pool RPC round trip with a local Scrypt parent."""
+        node = self.nodes[0]
+        job = node.getauxblock() if legacy_rpc else node.createauxblock(node.getnewaddress())
+        assert_equal(job["chainid"], 98)
+        assert_equal(job["height"], self.height() + 1)
+        assert_equal(job["previousblockhash"], node.getbestblockhash())
+        target = scrypt_auxpow.reverseHex(job["target"])
+        proof = scrypt_auxpow.computeAuxpowWithChainId(job["hash"], target, "98", True)
+        submit = node.getauxblock if legacy_rpc else node.submitauxblock
+        assert_equal(submit(job["hash"], proof), True)
+        sync_blocks(self.nodes)
+        blockhash = job["hash"]
+        assert_equal(node.getbestblockhash(), blockhash)
+        block = node.getblock(blockhash)
+        assert_equal("auxpow" in block, True)
+        assert_equal(txid in block["tx"], True)
+        coinbase = node.getrawtransaction(block["tx"][0], 1)
+        assert_equal(any(o["scriptPubKey"]["hex"].startswith("6a24aa21a9ed")
+                         for o in coinbase["vout"]), True)
+        raw = [peer.getblock(blockhash, False) for peer in self.nodes]
+        assert_equal(raw[0], raw[1])
+        assert_equal(raw[2], raw[3])
+        method = "getauxblock" if legacy_rpc else "createauxblock/submitauxblock"
+        self.case("AuxPoW " + method + " " + name, len(raw[0]) > len(raw[2]),
+                  "chain 98, height %d, full %d B, stripped %d B" %
+                  (job["height"], len(raw[0]) // 2, len(raw[2]) // 2))
 
     def height(self):
         return self.nodes[0].getblockcount()
@@ -159,11 +188,22 @@ class P2MRTest(BitcoinTestFramework):
         info = self.nodes[0].getrawtransaction(txid, 1)
         return self.nodes[0].getblock(info["blockhash"])["height"] if "blockhash" in info else None
 
+    def check_rules(self, segwit, p2mr):
+        node = self.nodes[0]
+        assert_equal(node.getblockchaininfo()["nextblockrules"],
+                     {"segwit": segwit, "p2mr": p2mr})
+        template = node.getblocktemplate({"rules": ["segwit", "p2mr"]})
+        assert_equal("segwit" in template["rules"], segwit)
+        assert_equal("p2mr" in template["rules"], p2mr)
+        assert_equal("weightlimit" in template, segwit)
+        assert_equal("default_witness_commitment" in template, segwit)
+
     # ------------------------------------------------------------------ test
     def run_test(self):
         n0, n1 = self.nodes[0], self.nodes[1]
         self.genesis = bytes.fromhex(n0.getblockhash(0))[::-1]
         self.mine(140)
+        self.check_rules(False, False)
 
         # --- Phase A: before native witness ---------------------------------
         p, f, h = K1Key(), FalconKey(), SphincsKey()
@@ -178,7 +218,13 @@ class P2MRTest(BitcoinTestFramework):
             self.case("A1 witness tx before stage 1 rejected", "no-witness-yet" in e.error["message"], e.error["message"])
 
         # --- Phase B: stage 1 active, stage 2 inactive -----------------------
-        self.mine(SEGWIT_H - self.height())   # tip = SEGWIT_H, next block enforces witness
+        self.mine(SEGWIT_H - 1 - self.height())
+        self.check_rules(True, False)
+        # The upgraded pair reserves no service bit. Check both legacy profiles.
+        services = [int(node.getnetworkinfo()["localservices"], 16) for node in self.nodes]
+        assert_equal([bool(v & 8) for v in services], [False, False, False, True])
+        assert_equal([bool(v & (1 << 24)) for v in services], [False, False, False, False])
+        self.mine()
         # B1: native P2WPKH funded and spent with real wallet signatures
         addr = n0.getnewaddress()
         pkh = bytes.fromhex(n0.validateaddress(addr)["scriptPubKey"])[3:23]
@@ -195,6 +241,10 @@ class P2MRTest(BitcoinTestFramework):
             stx = FromHex(CTransaction(), signed["hex"])
             txid = n1.sendrawtransaction(signed["hex"])
             self.wait_relay(txid)
+            for rules in ([], ["segwit"], []):
+                template = n0.getblocktemplate({"rules": rules})
+                assert_equal(txid in [tx["txid"] for tx in template["transactions"]], bool(rules))
+                assert_equal("default_witness_commitment" in template, bool(rules))
             self.mine()
             ok = self.confirmed_height(txid) is not None
             self.report["sizes"].append(dict(policy="P2WPKH (witness v0, secp256k1)", inputs=1, **tx_sizes(stx)))
@@ -205,6 +255,7 @@ class P2MRTest(BitcoinTestFramework):
         early = self.fund(p2mr_script(lookalike_root), 5 * COIN)
         self.mine()
         assert_equal(self.confirmed_height(early["txid"]), P2MR_H - 1)
+        self.check_rules(True, True)
         # B3: before stage 2 a P2MR-shaped spend is only discouraged (policy), not consensus-checked
         tx = self.build_spend(early, leaf_ph, [], tamper="empty_witness")
         self.expect_reject("B3 pre-stage-2 v2 spend is non-standard on default policy", tx, "non-mandatory-script-verify-flag")
@@ -239,6 +290,29 @@ class P2MRTest(BitcoinTestFramework):
             ok = self.confirmed_height(txid) is not None
             self.report["sizes"].append(dict(policy="P2MR %s (single leaf)" % name, inputs=1, **tx_sizes(tx)))
             self.case("C3 spend single-leaf %s" % name, ok)
+
+        # S is the pinned scheme, independent of the SPHINCS+ comparison H.
+        for name, keys in [
+            ("S stateless", [ShrincsKey()]),
+            ("KS stateful", [K1Key(), ShrincsKey(True)]),
+            ("KS stateless", [K1Key(), ShrincsKey()]),
+            ("FS stateful", [FalconKey(), ShrincsKey(True)]),
+            ("KFS stateful", [K1Key(), FalconKey(), ShrincsKey(True)]),
+        ]:
+            leaf = Leaf(keys)
+            coin = self.fund(p2mr_script(leaf.hash), 20 * COIN)
+            self.mine()
+            tx = self.build_spend(coin, leaf, [])
+            stack = tx.wit.vtxinwit[0].scriptWitness.stack
+            sig = stack[-3]
+            stack[-3] = sig[:-1] + bytes([sig[-1] ^ 1])
+            self.expect_reject("S altered " + name, tx, "P2MR signature verification failed")
+            stack[-3] = sig
+            txid = self.send(n1, tx)
+            self.mine_aux(name, txid, legacy_rpc=name in ("S stateless", "KS stateful"))
+            self.report["sizes"].append(dict(policy=name, inputs=1, **tx_sizes(tx)))
+            self.case("S spend " + name, self.confirmed_height(txid) is not None,
+                      "%d signature bytes" % len(sig))
 
         # C4: OR tree with two leaves (K | H) - each path spends
         kp, kh = K1Key(), SphincsKey()
@@ -319,7 +393,7 @@ class P2MRTest(BitcoinTestFramework):
         tx = self.build_spend(coin, leaf, [], tamper=None)
         tx.wit.vtxinwit[0].scriptWitness.stack[-1] = bytes([CONTROL_BYTE]) + b"\x11" * 32
         self.expect_reject("N12 extra wrong sibling (root mismatch)", tx, "P2MR Merkle path does not reconstruct")
-        # N13 SHRINCS suite is not implemented -> rejected, never anyone-can-spend
+        # N13 a 5777-byte signature with a stateful indicator is malformed
         s_body = bytes([1, SUITE_S]) + key_commitment(SUITE_S, b"s" * 48)
         s_root = leaf_hash(s_body)
         s_coin = self.fund(p2mr_script(s_root), 20 * COIN)
@@ -329,7 +403,7 @@ class P2MRTest(BitcoinTestFramework):
         tx.vout = [CTxOut(19 * COIN, self.addr_script(n0))]
         tx.wit.vtxinwit = [CTxInWitness()]
         tx.wit.vtxinwit[0].scriptWitness.stack = [b"s" * 48, b"\x00" * 5777, s_body, bytes([CONTROL_BYTE])]
-        self.expect_reject("N13 SHRINCS (0x54) leaf rejected: no pinned verifier", tx, "P2MR suite unknown")
+        self.expect_reject("N13 SHRINCS wrong length for indicator", tx, "P2MR suite unknown")
         # N14 reordered suites in leaf body (F before K)
         kp2, kf2 = K1Key(), FalconKey()
         good_leaf = Leaf([kp2, kf2])
@@ -364,8 +438,13 @@ class P2MRTest(BitcoinTestFramework):
         invalid = [t for t in tips if t["status"] == "invalid"]
         self.report["legacy"] = {"node2_height": self.nodes[2].getblockcount(), "node3_height": h3,
                                  "node3_invalid_tips": len(invalid), "best_height": n0.getblockcount()}
-        self.case("L2 unmodified v1.14.9 WITH NODE_WITNESS (regtest default) rejects first witness block",
-                  h3 == SEGWIT_H - 1, "stuck at height %d (debug.log: unexpected-witness)" % h3)
+        self.case("L2 unchanged v1.14.9 advertising NODE_WITNESS follows stripped blocks",
+                  self.nodes[3].getbestblockhash() == best and not invalid, "height %d" % h3)
+        # Verify that only the upgraded pair got full witness data.
+        boundary = n0.getblockhash(SEGWIT_H)
+        raw = [node.getblock(boundary, False) for node in self.nodes]
+        self.case("L3 full and stripped representations at activation",
+                  raw[0] == raw[1] and raw[2] == raw[3] and len(raw[0]) > len(raw[2]))
 
         out = os.getenv("P2MR_REPORT")
         if out:

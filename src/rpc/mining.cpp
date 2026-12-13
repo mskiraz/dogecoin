@@ -8,6 +8,7 @@
 #include "amount.h"
 #include "chain.h"
 #include "chainparams.h"
+#include <limits>
 #include "consensus/consensus.h"
 #include "consensus/params.h"
 #include "consensus/validation.h"
@@ -352,8 +353,6 @@ std::string gbt_vb_name(const Consensus::DeploymentPos pos) {
 
 UniValue getblocktemplate(const JSONRPCRequest& request)
 {
-    // Dogecoin: witness tx are only mined once IsWitnessEnabled() (never on mainnet)
-    const bool fMineWitnessTx = true;
     if (request.fHelp || request.params.size() > 1)
         throw runtime_error(
             "getblocktemplate ( TemplateRequest )\n"
@@ -584,7 +583,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
 
         // Create new block
         CScript scriptDummy = CScript() << OP_TRUE;
-        pblocktemplate = BlockAssembler(Params()).CreateNewBlock(scriptDummy, fMineWitnessTx);
+        pblocktemplate = BlockAssembler(Params()).CreateNewBlock(scriptDummy, fSupportsSegwit);
         if (!pblocktemplate)
             throw JSONRPCError(RPC_OUT_OF_MEMORY, "Out of memory");
 
@@ -598,8 +597,8 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     UpdateTime(pblock, consensusParams, pindexPrev);
     pblock->nNonce = 0;
 
-    // NOTE: If at some point we support pre-segwit miners post-segwit-activation, this needs to take segwit support into consideration
-    const bool fPreSegWit = (THRESHOLD_ACTIVE != VersionBitsState(pindexPrev, consensusParams, Consensus::DEPLOYMENT_SEGWIT, versionbitscache));
+    const bool witnessActive = IsWitnessEnabled(pindexPrev, consensusParams);
+    const bool fPreSegWit = !witnessActive || !fSupportsSegwit;
 
     UniValue aCaps(UniValue::VARR); aCaps.push_back("proposal");
 
@@ -658,6 +657,11 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     UniValue vbavailable(UniValue::VOBJ);
     for (int j = 0; j < (int)Consensus::MAX_VERSION_BITS_DEPLOYMENTS; ++j) {
         Consensus::DeploymentPos pos = Consensus::DeploymentPos(j);
+        // Regtest uses a fixed height, not a versionbits deployment.
+        if (pos == Consensus::DEPLOYMENT_SEGWIT && consensusParams.SegwitHeight != std::numeric_limits<int>::max()) {
+            if (witnessActive) aRules.push_back(gbt_vb_name(pos));
+            continue;
+        }
         ThresholdState state = VersionBitsState(pindexPrev, consensusParams, pos, versionbitscache);
         switch (state) {
             case THRESHOLD_DEFINED:
@@ -699,6 +703,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
         }
     }
     result.pushKV("version", pblock->nVersion);
+    if (IsP2MREnabled(pindexPrev, consensusParams)) aRules.push_back("p2mr");
     result.pushKV("rules", aRules);
     result.pushKV("vbavailable", vbavailable);
     result.pushKV("vbrequired", int(0));

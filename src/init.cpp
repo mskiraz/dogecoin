@@ -1645,7 +1645,11 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
         }
     }
 
-    if (chainparams.GetConsensus(0).vDeployments[Consensus::DEPLOYMENT_SEGWIT].nTimeout != 0) {
+    // Fixed-height regtest negotiates witness transport per connection.
+    // Do not signal NODE_WITNESS to v1.14.9 or allocate an experimental bit.
+    if (!(chainparams.MineBlocksOnDemand() &&
+          chainparams.GetConsensus(0).SegwitHeight != std::numeric_limits<int>::max()) &&
+        chainparams.GetConsensus(0).vDeployments[Consensus::DEPLOYMENT_SEGWIT].nTimeout != 0) {
         // Only advertise witness capabilities if they have a reasonable start time.
         // This allows us to have the code merged without a defined softfork, by setting its
         // end time to 0.

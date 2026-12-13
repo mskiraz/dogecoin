@@ -66,6 +66,81 @@
       "detail": ""
     },
     {
+      "case": "S altered S stateless",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "AuxPoW getauxblock S stateless",
+      "result": "PASS",
+      "detail": "chain 98, height 217, full 6435 B, stripped 530 B"
+    },
+    {
+      "case": "S spend S stateless",
+      "result": "PASS",
+      "detail": "5777 signature bytes"
+    },
+    {
+      "case": "S altered KS stateful",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "AuxPoW getauxblock KS stateful",
+      "result": "PASS",
+      "detail": "chain 98, height 219, full 1338 B, stripped 530 B"
+    },
+    {
+      "case": "S spend KS stateful",
+      "result": "PASS",
+      "detail": "548 signature bytes"
+    },
+    {
+      "case": "S altered KS stateless",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "AuxPoW createauxblock/submitauxblock KS stateless",
+      "result": "PASS",
+      "detail": "chain 98, height 221, full 6557 B, stripped 520 B"
+    },
+    {
+      "case": "S spend KS stateless",
+      "result": "PASS",
+      "detail": "5777 signature bytes"
+    },
+    {
+      "case": "S altered FS stateful",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "AuxPoW createauxblock/submitauxblock FS stateful",
+      "result": "PASS",
+      "detail": "chain 98, height 223, full 4308 B, stripped 520 B"
+    },
+    {
+      "case": "S spend FS stateful",
+      "result": "PASS",
+      "detail": "548 signature bytes"
+    },
+    {
+      "case": "S altered KFS stateful",
+      "result": "PASS",
+      "detail": "64: non-mandatory-script-verify-flag (P2MR signature verification failed)"
+    },
+    {
+      "case": "AuxPoW createauxblock/submitauxblock KFS stateful",
+      "result": "PASS",
+      "detail": "chain 98, height 225, full 4440 B, stripped 520 B"
+    },
+    {
+      "case": "S spend KFS stateful",
+      "result": "PASS",
+      "detail": "548 signature bytes"
+    },
+    {
       "case": "C4 OR(K,H) tree spend via K path",
       "result": "PASS",
       "detail": ""
@@ -156,7 +231,7 @@
       "detail": "64: non-mandatory-script-verify-flag (P2MR Merkle path does not reconstruct the output root)"
     },
     {
-      "case": "N13 SHRINCS (0x54) leaf rejected: no pinned verifier",
+      "case": "N13 SHRINCS wrong length for indicator",
       "result": "PASS",
       "detail": "64: non-mandatory-script-verify-flag (P2MR suite unknown/disabled or key/signature length wrong)"
     },
@@ -188,12 +263,17 @@
     {
       "case": "L1 unmodified v1.14.9 without NODE_WITNESS (mainnet-like) follows the chain",
       "result": "PASS",
-      "detail": "height 227"
+      "detail": "height 237"
     },
     {
-      "case": "L2 unmodified v1.14.9 WITH NODE_WITNESS (regtest default) rejects first witness block",
+      "case": "L2 unchanged v1.14.9 advertising NODE_WITNESS follows stripped blocks",
       "result": "PASS",
-      "detail": "stuck at height 149 (debug.log: unexpected-witness)"
+      "detail": "height 237"
+    },
+    {
+      "case": "L3 full and stripped representations at activation",
+      "result": "PASS",
+      "detail": ""
     }
   ],
   "sizes": [
@@ -270,6 +350,51 @@
       "vsize": 2879
     },
     {
+      "policy": "S stateless",
+      "inputs": 1,
+      "total_bytes": 5954,
+      "stripped_bytes": 85,
+      "witness_bytes": 5869,
+      "weight": 6209,
+      "vsize": 1553
+    },
+    {
+      "policy": "KS stateful",
+      "inputs": 1,
+      "total_bytes": 857,
+      "stripped_bytes": 85,
+      "witness_bytes": 772,
+      "weight": 1112,
+      "vsize": 278
+    },
+    {
+      "policy": "KS stateless",
+      "inputs": 1,
+      "total_bytes": 6086,
+      "stripped_bytes": 85,
+      "witness_bytes": 6001,
+      "weight": 6341,
+      "vsize": 1586
+    },
+    {
+      "policy": "FS stateful",
+      "inputs": 1,
+      "total_bytes": 3837,
+      "stripped_bytes": 85,
+      "witness_bytes": 3752,
+      "weight": 4092,
+      "vsize": 1023
+    },
+    {
+      "policy": "KFS stateful",
+      "inputs": 1,
+      "total_bytes": 3969,
+      "stripped_bytes": 85,
+      "witness_bytes": 3884,
+      "weight": 4224,
+      "vsize": 1056
+    },
+    {
       "policy": "P2MR OR(K,H) via K path",
       "inputs": 1,
       "total_bytes": 256,
@@ -307,9 +432,9 @@
     }
   ],
   "legacy": {
-    "node2_height": 227,
-    "node3_height": 149,
+    "node2_height": 237,
+    "node3_height": 237,
     "node3_invalid_tips": 0,
-    "best_height": 227
+    "best_height": 237
   }
 }
