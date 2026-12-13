@@ -111,6 +111,7 @@ enum
     // PQ prototype: enforce Dogecoin P2MR rules (witness v2, 32-byte program)
     // as specified in the DogePQ DIP, sections 3.3 and 3.4.
     SCRIPT_VERIFY_P2MR = (1U << 16),
+    SCRIPT_VERIFY_LEGACY_P2MR = (1U << 18),
     // Stage 1 consensus scope. Keep the existing global relay flag separate.
     SCRIPT_VERIFY_WITNESS_NULLDUMMY = (1U << 17),
 };
@@ -140,6 +141,8 @@ static const unsigned char P2MR_LEAF_VERSION = 0xd0;
 static const unsigned char P2MR_CONTROL_BYTE = 0xd1;
 static const unsigned int P2MR_MAX_DEPTH = 8;
 // Validates all structural fields without hashing or invoking a backend.
+// The normalized stack is an internal container only, never a wire witness.
+bool DecodeLegacyP2MR(const CScript& scriptSig, CScriptWitness& decoded, ScriptError* serror);
 bool GetP2MRInputCost(const CScriptWitness& witness, int64_t& cost, ScriptError* serror);
 
 enum SigVersion

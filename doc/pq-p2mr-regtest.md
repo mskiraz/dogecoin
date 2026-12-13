@@ -1,5 +1,16 @@
 # DogePQ P2MR regtest prototype — tests and measurements
 
+## Legacy P0 on pq-legacy-p2mr
+
+Run `qa/rpc-tests/p2mr-legacy.py` with the prototype as DOGECOIND and an unmodified v1.14.9 binary as DOGECOIND_LEGACY. The Docker runner includes it. Use fresh regtest data and `-legacyp2mrheight=90` alone. The two witness height options conflict with this mode. No public activation or opcode assignment exists.
+
+The exact output is PUSH32 R, NOP10, DROP, nine 2DROP instructions and OP_1. Never fund it outside the experiment. Legacy nodes accept the stack cleanup without verifying any PQ signature. The new profile requires exactly eighteen minimal pushes carrying depth, control, path, body and ordered key/signature pairs. Only K/F/S are allowed. Both the leaf and signature digest have an additional legacy domain tag. The internal decoded stack never goes on the wire as witness.
+
+The test covers seven policies with eleven signed spends, two strict nodes, one unchanged observer, scriptSig and block checks, template costs, reindex and reorganization. The wallet only signs funding. Test keys and authorization data come from the Python harness.
+
+## Witness P1 baseline
+
+
 **Branch:** `pq-regtest-p2mr` (base: `1.14-maint` = tag `v1.14.9`, commit `e0a1c157`)
 **Status:** regtest-only research prototype. Not reviewed. Mainnet and testnet consensus activation remains disabled.
 `SegwitHeight` and `P2MRHeight` stay at `INT_MAX` there, and the new options are refused outside regtest.

@@ -126,6 +126,6 @@ void SelectParams(const std::string& chain);
 void UpdateRegtestBIP9Parameters(Consensus::DeploymentPos d, int64_t nStartTime, int64_t nTimeout);
 
 /** PQ prototype (regtest only): set native witness and P2MR activation heights. */
-void UpdateRegtestPQHeights(int nSegwitHeight, int nP2MRHeight);
+void UpdateRegtestPQHeights(int nSegwitHeight, int nP2MRHeight, int legacyHeight);
 
 #endif // BITCOIN_CHAINPARAMS_H

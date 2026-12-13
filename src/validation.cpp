@@ -504,9 +504,21 @@ unsigned int GetP2SHSigOpCount(const CTransaction& tx, const CCoinsViewCache& in
 
 // Called only after HaveInputs. Resolve native programs using the spent coins,
 // including same-block outputs and unconfirmed parents at MEMPOOL_HEIGHT.
+bool IsLegacyP2MREnabled(const CBlockIndex* parent, const Consensus::Params& params)
+{
+    return parent && params.LegacyP2MRHeight != std::numeric_limits<int>::max() &&
+           parent->nHeight + 1 >= params.LegacyP2MRHeight;
+}
+
+static const unsigned int P2MR_FLAGS = SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_LEGACY_P2MR;
+
 bool AllowP2MRFunding(const CScript& script)
 {
     AssertLockHeld(cs_main);
+    if (script.IsLegacyP2MR()) {
+        return IsLegacyP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1)) &&
+               std::any_of(script.begin() + 1, script.begin() + 33, [](unsigned char b) { return b != 0; });
+    }
     if (script.size() != 34 || script[0] != OP_2 || script[1] != 32) return true;
     if (!IsP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1))) return false;
     // Legacy Script treats zero and negative zero as false.
@@ -514,8 +526,9 @@ bool AllowP2MRFunding(const CScript& script)
                                                [](unsigned char c) { return c != 0; });
 }
 
-static unsigned int ActiveWitnessFlags(const CBlockIndex* parent, const Consensus::Params& params)
+static unsigned int ActivePQAndWitnessFlags(const CBlockIndex* parent, const Consensus::Params& params)
 {
+    if (IsLegacyP2MREnabled(parent, params)) return SCRIPT_VERIFY_LEGACY_P2MR;
     if (!IsWitnessEnabled(parent, params)) return 0;
     unsigned int flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_WITNESS_NULLDUMMY;
     if (IsP2MREnabled(parent, params)) flags |= SCRIPT_VERIFY_P2MR;
@@ -527,16 +540,23 @@ static bool CheckP2MRCost(const CTransaction& tx, const CCoinsViewCache& inputs,
 {
     cost = 0;
     if (tx.IsCoinBase()) return true;
-    const int height = Params().GetConsensus(0).P2MRHeight;
+    const auto& params = Params().GetConsensus(0);
+    const bool legacy = params.LegacyP2MRHeight != std::numeric_limits<int>::max();
+    const int height = legacy ? params.LegacyP2MRHeight : params.P2MRHeight;
     for (const CTxIn& in : tx.vin) {
         const CCoins* coins = inputs.AccessCoins(in.prevout.hash);
         assert(coins);
         if ((int)coins->nHeight < height) continue;
         const CScript& script = coins->vout[in.prevout.n].scriptPubKey;
-        if (script.size() != 34 || script[0] != OP_2 || script[1] != 32) continue;
+        CScriptWitness normalized;
         int64_t units;
         ScriptError err;
-        if (!GetP2MRInputCost(in.scriptWitness, units, &err))
+        if (legacy) {
+            if (!script.IsLegacyP2MR()) continue;
+            if (!DecodeLegacyP2MR(in.scriptSig, normalized, &err))
+                return state.Invalid(false, REJECT_INVALID, ScriptErrorString(err));
+        } else if (script.size() != 34 || script[0] != OP_2 || script[1] != 32) continue;
+        if (!GetP2MRInputCost(legacy ? normalized : in.scriptWitness, units, &err))
             return state.Invalid(false, REJECT_INVALID, ScriptErrorString(err));
         if (!AddP2MRCost(cost, units, MAX_P2MR_TX_COST))
             return state.Invalid(false, REJECT_INVALID, "bad-txns-p2mr-cost");
@@ -678,7 +698,8 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
             if (!AllowP2MRFunding(out.scriptPubKey))
                 return state.Invalid(false, REJECT_NONSTANDARD, "p2mr-funding-inactive-or-false-root");
     }
-    if (fRequireStandard && !IsStandardTx(tx, reason, witnessEnabled))
+    if (fRequireStandard && !IsStandardTx(tx, reason, witnessEnabled,
+            IsLegacyP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1))))
         return state.DoS(0, false, REJECT_NONSTANDARD, reason);
 
     // Only accept nLockTime-using transactions that can be mined in the next
@@ -798,8 +819,8 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
             return state.DoS(0, false, REJECT_NONSTANDARD, "bad-witness-nonstandard", true);
 
         const unsigned int mandatoryFlags = MANDATORY_SCRIPT_VERIFY_FLAGS |
-            ActiveWitnessFlags(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1));
-        const bool fP2MRNext = (mandatoryFlags & SCRIPT_VERIFY_P2MR) != 0;
+            ActivePQAndWitnessFlags(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1));
+        const bool fP2MRNext = (mandatoryFlags & P2MR_FLAGS) != 0;
         int64_t p2mrCost = 0;
         if (fP2MRNext && !CheckP2MRCost(tx, view, p2mrCost, state)) return false;
         int64_t nSigOpsCost = GetTransactionSigOpCost(tx, view, STANDARD_SCRIPT_VERIFY_FLAGS);
@@ -1533,29 +1554,28 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
         // Of course, if an assumed valid block is invalid due to false scriptSigs
         // this optimization would allow an invalid chain to be accepted.
         if (fScriptChecks) {
-            if ((flags & SCRIPT_VERIFY_P2MR) && !txdata.fP2MRReady) {
-                // PQ prototype: the P2MR digest commits to every spent output.
-                std::vector<CTxOut> vSpent;
-                vSpent.reserve(tx.vin.size());
-                for (const CTxIn& txin : tx.vin) {
-                    const CCoins* c = inputs.AccessCoins(txin.prevout.hash);
-                    assert(c && c->IsAvailable(txin.prevout.n));
-                    vSpent.push_back(c->vout[txin.prevout.n]);
-                }
-                txdata.InitP2MR(tx, vSpent, Params().GenesisBlock().GetHash());
-            }
-            const int nP2MRHeight = Params().GetConsensus(0).P2MRHeight;
+            const auto& params = Params().GetConsensus(0);
+            const bool legacyPQ = flags & SCRIPT_VERIFY_LEGACY_P2MR;
+            const int nP2MRHeight = legacyPQ ? params.LegacyP2MRHeight : params.P2MRHeight;
             for (unsigned int i = 0; i < tx.vin.size(); i++) {
                 const COutPoint &prevout = tx.vin[i].prevout;
                 const CCoins* coins = inputs.AccessCoins(prevout.hash);
                 assert(coins);
 
-                // PQ prototype (DIP section 5.3): only outputs created at or after
-                // the P2MR activation height are P2MR outputs. Earlier lookalike
-                // witness v2 programs keep their previous semantics.
                 unsigned int nInputFlags = flags;
-                if ((flags & SCRIPT_VERIFY_P2MR) && (int)coins->nHeight < nP2MRHeight) {
-                    nInputFlags &= ~SCRIPT_VERIFY_P2MR;
+                if ((int)coins->nHeight < nP2MRHeight) nInputFlags &= ~P2MR_FLAGS;
+                const CScript& prev = coins->vout[prevout.n].scriptPubKey;
+                if ((nInputFlags & P2MR_FLAGS) && !txdata.fP2MRReady &&
+                    (legacyPQ ? prev.IsLegacyP2MR() : (prev.size() == 34 && prev[0] == OP_2 && prev[1] == 32))) {
+                    // PQ prototype: the P2MR digest commits to every spent output.
+                    std::vector<CTxOut> vSpent;
+                    vSpent.reserve(tx.vin.size());
+                    for (const CTxIn& txin : tx.vin) {
+                        const CCoins* c = inputs.AccessCoins(txin.prevout.hash);
+                        assert(c && c->IsAvailable(txin.prevout.n));
+                        vSpent.push_back(c->vout[txin.prevout.n]);
+                    }
+                    txdata.InitP2MR(tx, vSpent, Params().GenesisBlock().GetHash());
                 }
 
                 // Verify signature
@@ -1987,7 +2007,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         nLockTimeFlags |= LOCKTIME_VERIFY_SEQUENCE;
     }
 
-    flags |= ActiveWitnessFlags(pindex->pprev, consensus);
+    flags |= ActivePQAndWitnessFlags(pindex->pprev, consensus);
 
     int64_t nTime2 = GetTimeMicros(); nTimeForks += nTime2 - nTime1;
     LogPrint("bench", "    - Fork checks: %.2fms [%.2fs]\n", 0.001 * (nTime2 - nTime1), nTimeForks * 0.000001);
@@ -2038,7 +2058,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         // * p2sh (when P2SH enabled in flags and excludes coinbase)
         // * witness (when witness enabled in flags and excludes coinbase)
         nSigOpsCost += GetTransactionSigOpCost(tx, view, flags);
-        if (flags & SCRIPT_VERIFY_P2MR) {
+        if (flags & P2MR_FLAGS) {
             int64_t cost;
             if (!CheckP2MRCost(tx, view, cost, state)) return false;
             if (!AddP2MRCost(blockP2MRCost, cost, MAX_P2MR_BLOCK_COST))
@@ -2256,7 +2276,8 @@ void static UpdateTip(CBlockIndex *pindexNew, const CChainParams& chainParams) {
     // At the fixed-height transition unconfirmed outputs may change meaning.
     // Evict spends of unconfirmed v2 and P2SH outputs and their descendants.
     // Never carry a pre-activation zero-cost entry across this boundary.
-    int h = chainParams.GetConsensus(0).P2MRHeight;
+    const auto& profile = chainParams.GetConsensus(0);
+    int h = std::min(profile.P2MRHeight, profile.LegacyP2MRHeight);
     if (h != std::numeric_limits<int>::max() && chainActive.Tip() &&
         (chainActive.Height() + 1 >= h) != (pindexNew->nHeight + 1 >= h)) {
         LOCK(mempool.cs);
@@ -2265,7 +2286,7 @@ void static UpdateTip(CBlockIndex *pindexNew, const CChainParams& chainParams) {
             if (pindexNew->nHeight + 1 < h && std::any_of(entry.GetTx().vout.begin(), entry.GetTx().vout.end(),
                     [](const CTxOut& out) {
                         const CScript& s = out.scriptPubKey;
-                        return s.size() == 34 && s[0] == OP_2 && s[1] == 32;
+                        return s.IsLegacyP2MR() || (s.size() == 34 && s[0] == OP_2 && s[1] == 32);
                     })) {
                 stale.push_back(entry.GetSharedTx());
                 continue;
@@ -2274,7 +2295,7 @@ void static UpdateTip(CBlockIndex *pindexNew, const CChainParams& chainParams) {
                 auto parent = mempool.mapTx.find(in.prevout.hash);
                 if (parent == mempool.mapTx.end()) continue;
                 const CScript& prev = parent->GetTx().vout.at(in.prevout.n).scriptPubKey;
-                if ((prev.size() == 34 && prev[0] == OP_2 && prev[1] == 32) || prev.IsPayToScriptHash()) {
+                if ((prev.size() == 34 && prev[0] == OP_2 && prev[1] == 32) || prev.IsLegacyP2MR() || prev.IsPayToScriptHash()) {
                     stale.push_back(entry.GetSharedTx());
                     break;
                 }

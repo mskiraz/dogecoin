@@ -2479,7 +2479,7 @@ bool CWallet::CreateTransaction(const vector<CRecipient>& vecSend, CWalletTx& wt
         {
             for (const auto& recipient : vecSend) {
                 if (!AllowP2MRFunding(recipient.scriptPubKey)) {
-                    strFailReason = _("P2MR funding requires active stage 2 and a truthy root");
+                    strFailReason = _("P2MR funding requires an active matching profile and a valid root");
                     return false;
                 }
             }

@@ -521,6 +521,7 @@ bool TestBlockValidity(CValidationState& state, const CChainParams& chainparams,
 bool IsWitnessEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params);
 
 /** PQ prototype: check whether P2MR witness v2 rules apply to the block after pindexPrev. */
+bool IsLegacyP2MREnabled(const CBlockIndex* parent, const Consensus::Params& params);
 bool IsP2MREnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params);
 // Policy only. Caller holds cs_main.
 bool AllowP2MRFunding(const CScript& script);

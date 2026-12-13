@@ -54,6 +54,7 @@ enum txnouttype
     TX_WITNESS_V0_SCRIPTHASH,
     TX_WITNESS_V2_P2MR, //!< PQ prototype: OP_2 <32-byte Merkle root>
     TX_WITNESS_V0_KEYHASH,
+    TX_LEGACY_P2MR,
 };
 
 class CNoDestination {

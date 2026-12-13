@@ -644,7 +644,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
             nTxSigOps /= WITNESS_SCALE_FACTOR;
         }
         entry.pushKV("sigops", nTxSigOps);
-        if (IsP2MREnabled(pindexPrev, consensusParams))
+        if (IsP2MREnabled(pindexPrev, consensusParams) || IsLegacyP2MREnabled(pindexPrev, consensusParams))
             entry.pushKV("p2mrcost", pblocktemplate->vTxP2MRCost[index_in_template]);
         entry.pushKV("weight", GetTransactionWeight(tx));
 
@@ -714,8 +714,8 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
         }
     }
     result.pushKV("version", pblock->nVersion);
-    if (IsP2MREnabled(pindexPrev, consensusParams)) {
-        aRules.push_back("p2mr");
+    if (IsP2MREnabled(pindexPrev, consensusParams) || IsLegacyP2MREnabled(pindexPrev, consensusParams)) {
+        aRules.push_back(IsLegacyP2MREnabled(pindexPrev, consensusParams) ? "legacy_p2mr" : "p2mr");
         result.pushKV("p2mrcostlimit", MAX_P2MR_BLOCK_COST);
         result.pushKV("p2mrtxcostlimit", MAX_P2MR_TX_COST);
     }

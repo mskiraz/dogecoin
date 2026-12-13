@@ -1074,12 +1074,13 @@ UniValue gettxout(const JSONRPCRequest& request)
     UniValue o(UniValue::VOBJ);
     const CScript& script = coins.vout[n].scriptPubKey;
     ScriptPubKeyToJSON(script, o, true);
-    if (script.size() == 34 && script[0] == OP_2 && script[1] == 32) {
+    if (script.IsLegacyP2MR() || (script.size() == 34 && script[0] == OP_2 && script[1] == 32)) {
         const auto& params = Params().GetConsensus(pindex->nHeight + 1);
         const bool confirmed = (unsigned int)coins.nHeight != MEMPOOL_HEIGHT;
         if (confirmed) ret.pushKV("creationheight", (int)coins.nHeight);
-        ret.pushKV("p2mrenforced", confirmed && (int)coins.nHeight >= params.P2MRHeight &&
-                   IsP2MREnabled(pindex, params));
+        const int activation = script.IsLegacyP2MR() ? params.LegacyP2MRHeight : params.P2MRHeight;
+        ret.pushKV("p2mrenforced", confirmed && activation != std::numeric_limits<int>::max() &&
+                   (int)coins.nHeight >= activation);
     }
     ret.pushKV("scriptPubKey", o);
     ret.pushKV("version", coins.nVersion);
@@ -1268,10 +1269,12 @@ UniValue getblockchaininfo(const JSONRPCRequest& request)
     softforks.push_back(SoftForkDesc("bip65", 4, tip, consensusParams));
     BIP9SoftForkDescPushBack(bip9_softforks, "csv", consensusParams, Consensus::DEPLOYMENT_CSV);
     const Consensus::Params& next = Params().GetConsensus(tip->nHeight + 1);
-    if (next.SegwitHeight != std::numeric_limits<int>::max()) {
+    if (std::min(next.SegwitHeight, next.LegacyP2MRHeight) != std::numeric_limits<int>::max()) {
         UniValue rules(UniValue::VOBJ);
         rules.pushKV("segwit", IsWitnessEnabled(tip, next));
         rules.pushKV("p2mr", IsP2MREnabled(tip, next));
+        if (next.LegacyP2MRHeight != std::numeric_limits<int>::max())
+            rules.pushKV("legacy_p2mr", IsLegacyP2MREnabled(tip, next));
         obj.pushKV("nextblockrules", rules);
     } else {
         BIP9SoftForkDescPushBack(bip9_softforks, "segwit", consensusParams, Consensus::DEPLOYMENT_SEGWIT);

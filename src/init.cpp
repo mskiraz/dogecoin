@@ -443,6 +443,7 @@ std::string HelpMessage(HelpMessageMode mode)
         strUsage += HelpMessageOpt("-limitdescendantsize=<n>", strprintf("Do not accept transactions if any ancestor would have more than <n> kilobytes of in-mempool descendants (default: %u).", DEFAULT_DESCENDANT_SIZE_LIMIT));
         strUsage += HelpMessageOpt("-bip9params=deployment:start:end", "Use given start/end times for specified BIP9 deployment (regtest-only)");
         strUsage += HelpMessageOpt("-segwitheight=<n>", "PQ prototype: enforce native witness from height n (regtest-only)");
+        strUsage += HelpMessageOpt("-legacyp2mrheight=<n>", "Enable legacy P2MR on a fresh regtest chain without witness (exclusive)");
         strUsage += HelpMessageOpt("-p2mrheight=<n>", "PQ prototype: enforce P2MR witness v2 rules from height n (regtest-only, requires -segwitheight)");
     }
     std::string debugCategories = "addrman, alert, bench, cmpctblock, coindb, db, http, libevent, lock, mempool, mempoolrej, net, proxy, prune, rand, reindex, rpc, selectcoins, tor, zmq"; // Don't translate these and qt below
@@ -1122,7 +1123,14 @@ bool AppInitParameterInteraction()
         fEnableReplacement = (std::find(vstrReplacementModes.begin(), vstrReplacementModes.end(), "fee") != vstrReplacementModes.end());
     }
 
-    if (IsArgSet("-segwitheight") || IsArgSet("-p2mrheight")) {
+    if (IsArgSet("-legacyp2mrheight")) {
+        if (!chainparams.MineBlocksOnDemand() || IsArgSet("-segwitheight") || IsArgSet("-p2mrheight"))
+            return InitError("-legacyp2mrheight requires regtest without witness options.");
+        const int never = std::numeric_limits<int>::max();
+        const int64_t height = GetArg("-legacyp2mrheight", (int64_t)0);
+        if (height < 1 || height >= never) return InitError("Invalid legacy P2MR activation height.");
+        UpdateRegtestPQHeights(never, never, (int)height);
+    } else if (IsArgSet("-segwitheight") || IsArgSet("-p2mrheight")) {
         // PQ prototype: height-based activation of native witness (stage 1)
         // and P2MR witness v2 (stage 2). Regtest only; mainnet/testnet unchanged.
         if (!chainparams.MineBlocksOnDemand()) {
@@ -1137,7 +1145,7 @@ bool AppInitParameterInteraction()
         if (nP2MR != nNever && nP2MR <= nSegwit) {
             return InitError("-p2mrheight requires native witness: -p2mrheight must be > -segwitheight.");
         }
-        UpdateRegtestPQHeights((int)nSegwit, (int)nP2MR);
+        UpdateRegtestPQHeights((int)nSegwit, (int)nP2MR, nNever);
         LogPrintf("PQ prototype: SegwitHeight=%d P2MRHeight=%d\n", (int)nSegwit, (int)nP2MR);
     }
 
@@ -1208,7 +1216,8 @@ bool AppInitSanityChecks()
     // Initialize elliptic curve code
     ECC_Start();
     globalVerifyHandle.reset(new ECCVerifyHandle());
-    if (Params().GetConsensus(0).P2MRHeight != std::numeric_limits<int>::max() &&
+    if ((Params().GetConsensus(0).P2MRHeight != std::numeric_limits<int>::max() ||
+         Params().GetConsensus(0).LegacyP2MRHeight != std::numeric_limits<int>::max()) &&
         !CheckP2MRBackends())
         return InitError("P2MR regtest requires K, S, F and H known answers and liboqs 0.12.0.");
 
@@ -1228,7 +1237,10 @@ static bool CheckPQProfile(const CChainParams& chain)
     const auto& rules = chain.GetConsensus(0);
     const auto dir = GetDataDir();
     const auto file = dir / "pq-profile";
-    const std::string expected = strprintf("regtest:%s:v0-dummy-only:P1:KFSH:spend-v1:pop-v1:%d:%d",
+    const bool legacy = rules.LegacyP2MRHeight != std::numeric_limits<int>::max();
+    const std::string expected = legacy ?
+        strprintf("regtest:%s:legacy-p0:KFS:18:legacy-v1:%d", chain.GenesisBlock().GetHash().GetHex(), rules.LegacyP2MRHeight) :
+        strprintf("regtest:%s:v0-dummy-only:P1:KFSH:spend-v1:pop-v1:%d:%d",
         chain.GenesisBlock().GetHash().GetHex(), rules.SegwitHeight, rules.P2MRHeight);
     if (boost::filesystem::exists(file)) {
         std::ifstream in(file.string());
@@ -1237,7 +1249,7 @@ static bool CheckPQProfile(const CChainParams& chain)
             return InitError("PQ profile mismatch. Use a fresh regtest data directory.");
         return true;
     }
-    if (rules.SegwitHeight == std::numeric_limits<int>::max()) return true;
+    if (!legacy && rules.SegwitHeight == std::numeric_limits<int>::max()) return true;
     if (boost::filesystem::exists(dir / "chainstate") || boost::filesystem::exists(dir / "blocks") ||
         boost::filesystem::exists(dir / "blk0001.dat"))
         return InitError("Missing PQ profile for existing chain. Use a fresh regtest data directory.");
@@ -1682,7 +1694,8 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
 
     // Fixed-height regtest negotiates witness transport per connection.
     // Do not signal NODE_WITNESS to v1.14.9 or allocate an experimental bit.
-    if (!(chainparams.MineBlocksOnDemand() &&
+    if (chainparams.GetConsensus(0).LegacyP2MRHeight == std::numeric_limits<int>::max() &&
+        !(chainparams.MineBlocksOnDemand() &&
           chainparams.GetConsensus(0).SegwitHeight != std::numeric_limits<int>::max()) &&
         chainparams.GetConsensus(0).vDeployments[Consensus::DEPLOYMENT_SEGWIT].nTimeout != 0) {
         // Only advertise witness capabilities if they have a reasonable start time.

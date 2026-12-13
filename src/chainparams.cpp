@@ -484,11 +484,12 @@ public:
 
     // PQ prototype: every per-height consensus copy must agree on the
     // activation heights, otherwise GetConsensus(h) would disagree by height.
-    void UpdatePQHeights(int nSegwitHeight, int nP2MRHeight)
+    void UpdatePQHeights(int nSegwitHeight, int nP2MRHeight, int legacyHeight)
     {
         for (Consensus::Params* p : {&consensus, &digishieldConsensus, &auxpowConsensus}) {
             p->SegwitHeight = nSegwitHeight;
             p->P2MRHeight = nP2MRHeight;
+            p->LegacyP2MRHeight = legacyHeight;
         }
     }
 };
@@ -538,7 +539,7 @@ void UpdateRegtestBIP9Parameters(Consensus::DeploymentPos d, int64_t nStartTime,
     regTestParams.UpdateBIP9Parameters(d, nStartTime, nTimeout);
 }
 
-void UpdateRegtestPQHeights(int nSegwitHeight, int nP2MRHeight)
+void UpdateRegtestPQHeights(int nSegwitHeight, int nP2MRHeight, int legacyHeight)
 {
-    regTestParams.UpdatePQHeights(nSegwitHeight, nP2MRHeight);
+    regTestParams.UpdatePQHeights(nSegwitHeight, nP2MRHeight, legacyHeight);
 }

@@ -53,6 +53,8 @@ struct Params {
     int SegwitHeight = std::numeric_limits<int>::max();
     /** PQ prototype: first height at which P2MR witness v2 rules (stage 2) apply. */
     int P2MRHeight = std::numeric_limits<int>::max();
+    // Separate regtest profile. No witness deployment.
+    int LegacyP2MRHeight = std::numeric_limits<int>::max();
     /** Block height at which BIP65 becomes active */
     int BIP65Height;
     /** Block height at which BIP66 becomes active */
