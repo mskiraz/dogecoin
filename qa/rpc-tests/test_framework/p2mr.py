@@ -26,6 +26,8 @@ SUITE_K, SUITE_F, SUITE_S, SUITE_H = 0x50, 0x53, 0x54, 0x55
 SUITE_NAMES = {SUITE_K: "K", SUITE_F: "F", SUITE_S: "S", SUITE_H: "H"}
 LEAF_VERSION = 0xd0
 CONTROL_BYTE = 0xd1
+SPEND_CONTEXT = b"dogecoin/p2mr/v1"
+POP_CONTEXT = b"dogecoin/migration-pop/v1"
 
 
 def sha256(x):
@@ -175,8 +177,8 @@ class ShrincsKey:
             if index > 8:
                 raise ValueError("disposable test tree exhausted")
             self.counter += 1
-        sig = shrincs_sign(msg, b"", self.sk, index, None)
-        if not isinstance(sig, bytes) or not shrincs_verify(msg, sig, b"", self.pk):
+        sig = shrincs_sign(msg, SPEND_CONTEXT, self.sk, index, None)
+        if not isinstance(sig, bytes) or not shrincs_verify(msg, sig, SPEND_CONTEXT, self.pk):
             raise RuntimeError("reference SHRINCS signing failed")
         if (sig[0] == 255) != (index is None):
             raise RuntimeError("unexpected signature mode")

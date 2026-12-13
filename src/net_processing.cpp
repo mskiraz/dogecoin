@@ -274,7 +274,7 @@ void UpdatePreferredDownload(CNode* node, CNodeState* state)
 
 // Private fixed-height regtest VERSION trailer, following the relay byte.
 // Unmodified v1.14.9 ignores it. Never emit or interpret it on public nets.
-static const std::array<unsigned char, 8> PQ_TRANSPORT = {{'D','O','G','E','P','Q','W',1}};
+static const std::array<unsigned char, 8> PQ_TRANSPORT = {{'D','O','G','E','P','Q','W',2}};
 
 static bool UsePQTransport()
 {

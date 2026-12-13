@@ -1267,12 +1267,21 @@ uint256 P2MRKeyCommitment(unsigned char suite, const std::vector<unsigned char>&
     return TaggedHash("DogePQ/Key/v1", d);
 }
 
-uint256 P2MRLeafHash(const std::vector<unsigned char>& body)
+// Only this reserved version may carry future restrictions. It retains S authorization.
+static const unsigned char P2MR_RESERVED_CONTROL = 0xd3;
+static const size_t P2MR_EXTENSION_LIMIT = 8192;
+
+static uint256 VersionedP2MRLeafHash(const bytes_t& body, unsigned char version)
 {
     bytes_t d;
-    d.push_back(P2MR_LEAF_VERSION);
+    d.push_back(version);
     AppendV(d, body.data(), body.size());
     return TaggedHash("TapLeaf", d);
+}
+
+uint256 P2MRLeafHash(const bytes_t& body)
+{
+    return VersionedP2MRLeafHash(body, P2MR_LEAF_VERSION);
 }
 
 uint256 P2MRBranchHash(const uint256& a, const uint256& b)
@@ -1299,19 +1308,27 @@ bool GetP2MRInputCost(const CScriptWitness& witness, int64_t& cost, ScriptError*
 {
     cost = 0;
     const std::vector<std::vector<unsigned char> >& stack = witness.stack;
-    // Witness: [pk1, sig1, ..., pkN, sigN, body, control]; N in 1..3.
+    // The reserved leaf adds one bounded extension immediately before the body.
     if (stack.size() < 4) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
     const std::vector<unsigned char>& control = stack[stack.size() - 1];
     const std::vector<unsigned char>& body = stack[stack.size() - 2];
 
     // Cheap structural checks first; no signature work before these pass.
-    if (control.empty() || control[0] != P2MR_CONTROL_BYTE || (control.size() - 1) % 32 != 0 ||
+    if (control.empty() || (control[0] != P2MR_CONTROL_BYTE && control[0] != P2MR_RESERVED_CONTROL) ||
+        (control.size() - 1) % 32 != 0 ||
         (control.size() - 1) / 32 > P2MR_MAX_DEPTH)
         return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
     if (body.empty()) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
     const unsigned int nKeys = body[0];
-    if (nKeys < 1 || nKeys > 3 || body.size() != 1 + 33 * (size_t)nKeys) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
-    if (stack.size() != 2 + 2 * (size_t)nKeys) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
+    if (control[0] == P2MR_RESERVED_CONTROL) {
+        // S-only baseline followed by a 32-byte commitment to future rules.
+        if (nKeys != 1 || body.size() != 66 || body[1] != P2MR_SUITE_SHRINCS ||
+            stack.size() != 5 || stack[2].size() > P2MR_EXTENSION_LIMIT)
+            return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
+    } else if (nKeys < 1 || nKeys > 3 || body.size() != 1 + 33 * (size_t)nKeys ||
+               stack.size() != 2 + 2 * (size_t)nKeys) {
+        return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
+    }
 
     int prevSuite = -1;
     for (unsigned int i = 0; i < nKeys; i++) {
@@ -1330,7 +1347,7 @@ bool GetP2MRInputCost(const CScriptWitness& witness, int64_t& cost, ScriptError*
     return set_success(serror);
 }
 
-static bool VerifyP2MR(const CScriptWitness& witness, const std::vector<unsigned char>& program, const BaseSignatureChecker& checker, ScriptError* serror)
+static bool VerifyP2MR(const CScriptWitness& witness, const std::vector<unsigned char>& program, unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror)
 {
     int64_t cost;
     if (!GetP2MRInputCost(witness, cost, serror)) return false;
@@ -1344,7 +1361,9 @@ static bool VerifyP2MR(const CScriptWitness& witness, const std::vector<unsigned
         if (memcmp(commit.begin(), &body[1 + 33 * i + 1], 32) != 0) return set_error(serror, SCRIPT_ERR_P2MR_COMMITMENT);
     }
 
-    const uint256 leaf = P2MRLeafHash(body);
+    if (control[0] == P2MR_RESERVED_CONTROL && (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM))
+        return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM);
+    const uint256 leaf = VersionedP2MRLeafHash(body, control[0] & 0xfe);
     uint256 node = leaf;
     for (size_t off = 1; off < control.size(); off += 32) {
         uint256 sibling;
@@ -1586,7 +1605,7 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
         }
     } else if (witversion == 2 && program.size() == 32 && (flags & SCRIPT_VERIFY_P2MR)) {
         // PQ prototype: P2MR. Never falls back to unknown-version success.
-        return VerifyP2MR(witness, program, checker, serror);
+        return VerifyP2MR(witness, program, flags, checker, serror);
     } else if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM) {
         return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM);
     } else {

@@ -17,6 +17,10 @@
 bool PQVerifySignature(unsigned char suite, const std::vector<unsigned char>& pubkey,
                        const std::vector<unsigned char>& sig, const uint256& msg);
 
+// Only the destination S signature. Caller must independently establish M and legacy ownership.
+bool VerifyShrincsPoP(const std::vector<unsigned char>& pk, const std::vector<unsigned char>& sig,
+                      const uint256& migrationDigest);
+
 /** True if this build can verify the given suite. */
 bool PQSuiteAvailable(unsigned char suite);
 

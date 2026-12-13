@@ -1,6 +1,6 @@
 // Regtest-only SHRINCS v0.2.0 verifier. MIT, see COPYING.
 // Reference: SHRINCS/shrincs-bip@aba7b302fbd97059a52f06c3feb2acde9d3f56e0.
-// DogePQ uses an empty context and exactly 32 message bytes.
+// Context is selected by the caller from the verification purpose, never from the wire.
 #include "script/shrincs.h"
 #include "crypto/common.h"
 #include "crypto/sha256.h"
@@ -124,7 +124,7 @@ Node Stateless(Tree t, const Digest& d, const Byte*& sig)
 } // namespace
 
 bool VerifyShrincs(const std::vector<Byte>& pk, const std::vector<Byte>& signature,
-                   const uint256& msg)
+                   const uint256& msg, ShrincsPurpose purpose)
 {
     if (pk.size() != 48 || signature.empty() ||
         signature.size() != ShrincsSignatureSize(signature[0])) return false;
@@ -135,6 +135,12 @@ bool VerifyShrincs(const std::vector<Byte>& pk, const std::vector<Byte>& signatu
     Tree t{CSHA256(), 0, 0};
     t.prefix.Write(pk.data(), 16).Write(zeros, 48);
     const bool stateful = signature[0] != 255;
+    static const Byte spend[] = "dogecoin/p2mr/v1";
+    static const Byte pop[] = "dogecoin/migration-pop/v1";
+    const bool possession = purpose == ShrincsPurpose::MigrationPoP;
+    if (possession ? stateful : purpose != ShrincsPurpose::Spend) return false;
+    const Byte* context = possession ? pop : spend;
+    const Byte prefix[] = {0, static_cast<Byte>(possession ? sizeof(pop)-1 : sizeof(spend)-1)};
     const Byte* expected = pk.data() + (stateful ? 32 : 16);
     const Byte* other = pk.data() + (stateful ? 16 : 32);
     CSHA256 outer;
@@ -154,7 +160,7 @@ bool VerifyShrincs(const std::vector<Byte>& pk, const std::vector<Byte>& signatu
         inner.Write(leaf, 9);
     }
     Digest d;
-    inner.Write(zeros, 2).Write(other, 16).Write(msg.begin(), 32).Finalize(d.data());
+    inner.Write(prefix, 2).Write(context, prefix[1]).Write(other, 16).Write(msg.begin(), 32).Finalize(d.data());
     outer.Write(d.data(), 32).Write(leaf, stateful ? 9 : 4).Finalize(d.data());
 
     Node root;

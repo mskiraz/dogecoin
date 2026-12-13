@@ -62,6 +62,19 @@ bool PQVerifySignature(unsigned char suite, const std::vector<unsigned char>& pu
     }
 }
 
+bool VerifyShrincsPoP(const std::vector<unsigned char>& pk, const std::vector<unsigned char>& sig,
+                      const uint256& migrationDigest)
+{
+    if (pk.size() != 48 || sig.size() != 5777 || sig.front() != 255) return false;
+    static const unsigned char tag[] = "DogePoP/Destination/v1";
+    const unsigned char suite = P2MR_SUITE_SHRINCS;
+    const uint256 commitment = P2MRKeyCommitment(suite, pk);
+    uint256 msg;
+    CSHA256().Write(tag, sizeof(tag)-1).Write(migrationDigest.begin(), 32)
+             .Write(&suite, 1).Write(commitment.begin(), 32).Finalize(msg.begin());
+    return VerifyShrincs(pk, sig, msg, ShrincsPurpose::MigrationPoP);
+}
+
 bool CheckP2MRBackends()
 {
 #ifndef ENABLE_LIBOQS

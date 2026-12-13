@@ -9,6 +9,8 @@ This branch implements stages 1 and 2 of the DogePQ DIP
 native witness (v0) and pay-to-Merkle-root (P2MR, witness v2) spending. Stage 3 (direct P2PKH
 migration with a STARK proof) is **not** implemented, because no proving backend has been selected.
 
+**P1 requires a fresh isolated regtest datadir.** Do not reuse the P0 chain, wallet or cached blocks. The old empty-context S signatures fail under P1. The private transport trailer now ends in 02. Neither public network interprets it.
+
 ## 1. What changed
 
 | Area | File(s) | Change |
@@ -34,9 +36,15 @@ migration with a STARK proof) is **not** implemented, because no proving backend
 
 ### SHRINCS verification
 
-[Draft 0.2.0 and reference](https://github.com/SHRINCS/shrincs-bip/tree/aba7b302fbd97059a52f06c3feb2acde9d3f56e0) are pinned for the private profile. The C++ verifier in `src/script/shrincs.cpp` uses Core SHA-256. It checks the complete signature with an empty context and the 32-byte signing message. The stateful path checks the exact index width and range, WOTS+C digit sum and FXMSS path. Stateless verification reconstructs the FORS roots and five XMSS layers. Both modes bind the other root.
+[Draft 0.2.0 and reference](https://github.com/SHRINCS/shrincs-bip/tree/aba7b302fbd97059a52f06c3feb2acde9d3f56e0) are pinned for the private profile. The C++ verifier in `src/script/shrincs.cpp` uses Core SHA-256. It checks the complete signature with the 32-byte message and the exact ASCII spending context `dogecoin/p2mr/v1`. The stateful path checks the exact index width and range, WOTS+C digit sum and FXMSS path. Stateless verification reconstructs the FORS roots and five XMSS layers. Both modes bind the other root.
 
-The reference signer in `qa/rpc-tests/test_framework/shrincs_reference.py` is test-only. Its original type metadata is omitted for Python 3.8. The 53 top-level functions match the upstream syntax trees. Never use it for production signing. The six input vectors in `src/script/shrincs_vectors.h` were generated with the unmodified upstream Python source. The C++ tests check signatures at depths 1, 9, 64, 65 and 255 plus stateless verification, and reject altered messages, roots, paths, lengths and an out-of-range index.
+The reference signer in `qa/rpc-tests/test_framework/shrincs_reference.py` is test-only. Its original type metadata is omitted for Python 3.8. The 53 top-level functions match the upstream syntax trees. Never use it for production signing. The [generator](../qa/rpc-tests/p2mr-vectors.py) uses the pinned Python reference to reproduce [the JSON vectors](../src/test/data/p2mr_p1.json) and their C++ fixtures in `src/script/shrincs_vectors.h`. The C++ tests check signatures at depths 1, 9, 64, 65 and 255 plus stateless verification, and reject altered messages, roots, paths, lengths and an out-of-range index.
+
+### P1 domains, upgrades and recovery
+
+* `VerifyShrincsPoP` takes a synthetic or independently established migration digest M, builds the §4.2 destination message and enforces indicator 255 and `dogecoin/migration-pop/v1`. It cannot establish ownership of a legacy coin. Spending and PoP signatures over the same message fail in the opposite domain. The EMPTY and POP_STATEFUL fixtures must fail the respective Dogecoin rules.
+* Ordinary 0xd0 leaves retain their exact format. Reserved 0xd2 requires S, a 32-byte extension commitment in the body and a separate bounded extension item. Current consensus does not authenticate this item. Wallets must not fund reserved leaves. The dedicated two-node test rejected malformed paths, a bad signature, excess data and unknown versions. The default peer declined relay but validated the block. The C++ test exercises the full control byte range on both signed fixtures.
+* `p2mr-recovery.py` exercises reservation ordering, exhaustion, retirement, a synthetic sibling path and stateless recovery with disposable keys. This is an in-memory model. Power loss, persistent counter storage, concurrent devices and hardware recovery still need production testing.
 
 ## 2. How to reproduce
 
@@ -50,7 +58,7 @@ Ubuntu 20.04, GCC 9, liboqs 0.12.0, Python 3.8 (python3-cryptography 2.8 signs K
 
 ## 3. Results
 
-* Prototype C++ tests: **263/263 pass**, including seven P2MR cases.
+* Prototype C++ tests: **265/265 pass**, including nine P2MR cases.
 * End-to-end regtest test: **55/55 pass** (`qa/rpc-tests/p2mr-pq.py`).
 
 Heights used: native witness from **150**, P2MR from **200**. Four nodes run:
@@ -172,7 +180,7 @@ Stateful S spends here use a 548-byte depth-1 signature. Dashes indicate no meas
 | node2: v1.14.9 without NODE_WITNESS | Stripped blocks | 237 / 237 |
 | node3: v1.14.9 with NODE_WITNESS | Stripped blocks | 237 / 237 |
 
-In the baseline, node3 fetched full witness blocks and stopped at 149. The upgraded fixed-height regtest nodes suppress NODE_WITNESS and append exactly `44 4f 47 45 50 51 57 01` after the relay byte in VERSION. Only a complete match of the remaining payload enables witness downloads. This uses no new service bit. Capability is learned per connection and cannot be inferred from addr. Upgraded peers negotiate witness downloads and compact blocks v2 with each other. Both legacy configurations receive stripped blocks. L3 verifies the full and stripped block representations independently of chain height. A separate late-join test synchronized all four nodes to the same hash after 237 blocks had already been mined. The block at height 150 measured 264 bytes on both upgraded nodes and 228 bytes on both legacy nodes in that test.
+In the baseline, node3 fetched full witness blocks and stopped at 149. The upgraded fixed-height regtest nodes suppress NODE_WITNESS and append exactly `44 4f 47 45 50 51 57 02` after the relay byte in VERSION. Only a complete match of the remaining payload enables witness downloads. This uses no new service bit. Capability is learned per connection and cannot be inferred from addr. Upgraded peers negotiate witness downloads and compact blocks v2 with each other. Both legacy configurations receive stripped blocks. L3 verifies the full and stripped block representations independently of chain height. A separate late-join test synchronized all four nodes to the same hash after 237 blocks had already been mined. The block at height 150 measured 264 bytes on both upgraded nodes and 228 bytes on both legacy nodes in that test.
 
 This is a private experiment. No public service bit has been assigned. Legacy clients still reject full witness blocks. These results do not establish recovery of previously invalidated chains or safety on heterogeneous public networks.
 
@@ -186,14 +194,17 @@ This is a private experiment. No public service bit has been assigned. Legacy cl
 Run from `qa/rpc-tests` in the built test image with the paths from `contrib/pq-docker/run.sh`.
 
 ```sh
+python3 p2mr-vectors.py
+python3 p2mr-recovery.py
+python3 p2mr-upgrade.py --srcdir=/src/src
 python3 p2mr-transport.py --srcdir=/src/src
 python3 shrincs-differential.py --sanitize --export /tmp/shrincs.jsonl
 sha256sum /tmp/shrincs.jsonl
 ```
 
-Nine loopback handshakes passed. The fixed-height node offered compact versions 2 then 1 for an exact marker, including a fresh connection after fallback. It offered only version 1 for absent, truncated, unknown, extended or duplicated markers even when the peer set NODE_WITNESS. Default regtest offered versions 2 and 1 with and without the marker.
+Ten loopback handshakes passed. The fixed-height node offered compact versions 2 then 1 for an exact marker, including a fresh connection after fallback. It offered only version 1 for absent, truncated, unknown, extended or duplicated markers even when the peer set NODE_WITNESS. Default regtest offered versions 2 and 1 with and without the marker.
 
-The verifier and driver compiled with AddressSanitizer and UndefinedBehaviorSanitizer completed all 204 cases without diagnostics. The linked Core crypto archive was built normally. The deterministic JSON Lines corpus has SHA-256 `592f513ed5fe1f7f9eed3d5c63f22d8c27588c87326edb298e72ef05fcd2f455`. Each row contains hex key, message and signature bytes in verification order and a boolean expected result. Use the empty context. Reviewers should compare against their own implementation, add unpublished cases and report the source commit, compiler flags and discrepancies. Test keys are disposable.
+The verifier and driver compiled with AddressSanitizer and UndefinedBehaviorSanitizer completed all 204 cases without diagnostics. The linked Core crypto archive was built normally. The deterministic JSON Lines corpus has SHA-256 `b223802b62592e632df9477705707dee5ea6313e566586a2c65f0d5a0113d891`. Each row contains hex key, message and signature bytes in verification order and a boolean expected result. Use the spending context in each row. Reviewers should compare against their own implementation, add unpublished cases and report the source commit, compiler flags and discrepancies. Test keys are disposable.
 
 ### 3.7 Collecting evidence from a pool deployment
 
@@ -207,7 +218,7 @@ The collector uses read-only RPCs. It requires regtest, an active chain ID 98 Au
 
 ### 3.8 Regtest work limits
 
-The profile requires K, F, S and the H comparison backend. The image pins liboqs source commit `f4b96220e4bd208895172acc4fedb5a191d9f5b1`. A finite P2MR height requires liboqs 0.12.0 and startup known-answer checks for each suite, including both S modes. H stays on regtest. Rebuild experimental datadirs from scratch or reindex when changing consensus profiles.
+The profile requires K, F, S and the H comparison backend. The image pins liboqs source commit `f4b96220e4bd208895172acc4fedb5a191d9f5b1`. A finite P2MR height requires liboqs 0.12.0 and startup known-answer checks for each suite, including both S modes. H stays on regtest. Use fresh P1 datadirs for these tests.
 
 Check all witness shapes before hashing commitments. Charge K 50, F 125, stateful S 200, stateless S 750 and H 550. The limits are 1,425 per input, 20,000 per transaction and 200,000 per block inclusive. Legacy sigops and byte limits apply independently. Templates expose `p2mrcost` on each transaction and `p2mrcostlimit` and `p2mrtxcostlimit` on the template. The separate counter applies from stage 2 and excludes earlier lookalikes.
 
@@ -217,27 +228,27 @@ The standalone `p2mr-budget.py` checks eviction of a child of an unconfirmed v2 
 
 ### 3.9 Verifier benchmark
 
-Run `src/test/test_dogecoin --run_test=p2mr_tests/p2mr_profile_benchmark`. Each cell shows median / p95 / p99 elapsed microseconds over 101 repetitions of fixed vectors in one ARM64 Docker run. Hybrid rows time sequential verifier calls. Negative cases change only the last check's message or flip the last signature byte. Depth refers to the signer tree. The whole isolated test process peaked at 47,388 KiB RSS. This includes the test harness. No native x86-64 measurements were available.
+Run `src/test/test_dogecoin --run_test=p2mr_tests/p2mr_profile_benchmark`. Each cell shows median / p95 / p99 elapsed microseconds over 101 repetitions of fixed vectors in one ARM64 Docker run. Hybrid rows time sequential verifier calls. Negative cases change only the last check's message or flip the last signature byte. Depth refers to the signer tree. The whole isolated test process peaked at 47,164 KiB RSS. This includes the test harness. No native x86-64 measurements were available.
 
 | Policy | S depth | Valid | Wrong message | Altered signature |
 |---|---|---:|---:|---:|
-| K | — | 25.2 / 36.1 / 48.9 | 28.2 / 40.4 / 51.8 | 24.9 / 31.5 / 44.5 |
-| F | — | 59.9 / 74.9 / 83.4 | 59.9 / 64.3 / 68.7 | 3.4 / 4.2 / 11.8 |
-| H | — | 269.8 / 302.8 / 337.5 | 244.4 / 261.5 / 274.0 | 281.9 / 292.5 / 329.8 |
-| S | 1 | 51.8 / 55.5 / 58.8 | 1.2 / 1.2 / 1.2 | 51.8 / 54.6 / 70.0 |
-| KS | 1 | 77.6 / 88.3 / 95.9 | 27.1 / 28.2 / 33.3 | 77.8 / 82.5 / 101.0 |
-| KFS | 1 | 139.5 / 147.2 / 153.9 | 86.9 / 93.6 / 99.2 | 139.4 / 149.7 / 167.2 |
-| S | 9 | 51.9 / 56.1 / 57.1 | 1.2 / 1.2 / 1.2 | 51.9 / 56.0 / 57.0 |
-| S | 64 | 63.0 / 67.7 / 72.1 | 1.2 / 1.2 / 1.2 | 64.7 / 70.8 / 75.0 |
-| S | 65 | 63.2 / 70.8 / 79.6 | 1.2 / 1.2 / 1.2 | 63.2 / 67.4 / 70.2 |
-| S | 255 | 101.4 / 111.9 / 122.9 | 1.2 / 1.2 / 1.2 | 101.4 / 111.3 / 121.0 |
-| KS | 255 | 126.6 / 131.2 / 136.3 | 26.3 / 26.5 / 31.6 | 126.7 / 140.1 / 145.0 |
-| KFS | 255 | 186.6 / 202.6 / 218.0 | 86.2 / 91.2 / 98.0 | 187.8 / 201.2 / 209.6 |
-| S | stateless | 323.6 / 353.6 / 366.5 | 303.8 / 319.0 / 336.1 | 321.8 / 333.6 / 353.1 |
-| KS | stateless | 348.6 / 365.5 / 383.8 | 329.0 / 355.4 / 411.3 | 348.8 / 370.9 / 391.9 |
-| KFS | stateless | 409.1 / 431.3 / 476.6 | 391.5 / 416.8 / 444.0 | 409.4 / 437.8 / 459.4 |
+| K | — | 26.7 / 33.2 / 39.4 | 30.0 / 37.2 / 45.1 | 26.5 / 31.0 / 37.5 |
+| F | — | 63.8 / 82.5 / 92.7 | 63.7 / 72.6 / 77.8 | 3.6 / 3.6 / 3.7 |
+| H | — | 283.6 / 298.9 / 304.8 | 261.4 / 271.8 / 282.5 | 285.0 / 299.1 / 306.0 |
+| S | 1 | 53.6 / 59.1 / 66.9 | 1.4 / 1.5 / 1.5 | 53.6 / 55.4 / 60.7 |
+| KS | 1 | 80.4 / 93.0 / 97.4 | 26.4 / 28.2 / 33.9 | 80.4 / 92.0 / 99.5 |
+| KFS | 1 | 140.0 / 166.2 / 171.4 | 92.1 / 102.9 / 108.7 | 144.3 / 155.2 / 158.3 |
+| S | 9 | 52.1 / 57.6 / 86.7 | 1.3 / 1.4 / 1.4 | 53.8 / 57.3 / 61.0 |
+| S | 64 | 65.0 / 69.5 / 85.4 | 1.4 / 1.4 / 1.4 | 67.0 / 72.1 / 73.8 |
+| S | 65 | 67.2 / 76.8 / 80.6 | 1.4 / 1.5 / 1.5 | 67.2 / 76.3 / 88.0 |
+| S | 255 | 101.4 / 108.3 / 113.8 | 1.3 / 1.4 / 1.4 | 101.4 / 111.5 / 118.8 |
+| KS | 255 | 134.4 / 146.2 / 148.2 | 28.1 / 28.4 / 40.6 | 134.6 / 147.0 / 166.0 |
+| KFS | 255 | 198.6 / 212.7 / 222.0 | 92.1 / 100.7 / 112.6 | 198.9 / 213.2 / 243.4 |
+| S | stateless | 335.0 / 365.8 / 389.1 | 337.5 / 349.3 / 368.9 | 336.6 / 349.0 / 375.1 |
+| KS | stateless | 363.3 / 378.5 / 388.6 | 364.8 / 381.2 / 413.9 | 361.1 / 376.6 / 385.5 |
+| KFS | stateless | 426.8 / 448.2 / 510.3 | 430.9 / 477.4 / 491.7 | 426.6 / 454.9 / 484.9 |
 
-A wrong message can fail early. Mutating a late path byte can cost as much as a valid check. Timing tails vary across runs. In the full unit suite the stateless KFS p99 reached 1,923.1 µs. The fixed weights are provisional and do not bound wall time.
+A wrong message can fail early. Mutating a late path byte can cost as much as a valid check. Timing tails vary across runs. The P1 timings include the new spending context. The fixed weights are provisional and do not bound wall time.
 
 ## 4. Not implemented / open
 

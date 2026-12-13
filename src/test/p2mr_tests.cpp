@@ -295,6 +295,83 @@ BOOST_AUTO_TEST_CASE(p2mr_consensus_path)
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_EVAL_FALSE);
 }
 
+BOOST_AUTO_TEST_CASE(shrincs_domains)
+{
+    const auto pk = ParseHex(SHRINCS_PK);
+    const uint256 zero;
+    const auto pop = ShrincsPurpose::MigrationPoP;
+    const auto spend = ParseHex(SHRINCS_SIGS[5]);
+    const auto possession = ParseHex(SHRINCS_POP);
+    BOOST_CHECK(VerifyShrincs(pk, possession, zero, pop));
+    BOOST_CHECK(!VerifyShrincs(pk, possession, zero));
+    BOOST_CHECK(!VerifyShrincs(pk, spend, zero, pop));
+    BOOST_CHECK(!VerifyShrincs(pk, ParseHex(SHRINCS_POP_STATEFUL), zero, pop));
+    BOOST_CHECK(!VerifyShrincs(pk, ParseHex(SHRINCS_EMPTY), zero));
+    BOOST_CHECK(!VerifyShrincs(pk, ParseHex(SHRINCS_EMPTY), zero, pop));
+
+    uint256 migration;
+    static const unsigned char fixture[] = "test-only M";
+    CSHA256().Write(fixture, sizeof(fixture)-1).Finalize(migration.begin());
+    const auto proof = ParseHex(SHRINCS_DESTINATION);
+    BOOST_CHECK(VerifyShrincsPoP(pk, proof, migration));
+    BOOST_CHECK(!VerifyShrincs(pk, proof, uint256(ParseHex(SHRINCS_DEST_MSG))));
+    migration.begin()[0] ^= 1;
+    BOOST_CHECK(!VerifyShrincsPoP(pk, proof, migration));
+}
+
+BOOST_AUTO_TEST_CASE(p2mr_leaf_versions)
+{
+    for (bool reserved : {false, true}) {
+        const uint256 root(ParseHex(reserved ? SHRINCS_D2_ROOT : SHRINCS_D0_ROOT));
+        const CTxOut spent(10 * COIN, P2MRScript(root));
+        CMutableTransaction m;
+        m.nVersion = 1;
+        m.vin.emplace_back(COutPoint(uint256S("01"), 0));
+        m.vout.emplace_back(9 * COIN, CScript() << OP_TRUE);
+        CTransaction tx(m);
+        PrecomputedTransactionData data(tx);
+        data.InitP2MR(tx, {spent}, uint256());
+        CachingTransactionSignatureChecker checker(&tx, 0, spent.nValue, false, data);
+        CScriptWitness wit;
+        wit.stack = {ParseHex(SHRINCS_PK), ParseHex(reserved ? SHRINCS_D2_SIG : SHRINCS_D0_SIG)};
+        if (reserved) wit.stack.emplace_back();
+        wit.stack.push_back(ParseHex(reserved ? SHRINCS_D2_BODY : SHRINCS_D0_BODY));
+        wit.stack.push_back(bytes_t(1, reserved ? 0xd3 : 0xd1));
+        ScriptError err;
+        auto check = [&](unsigned flags) {
+            return VerifyScript(CScript(), spent.scriptPubKey, &wit, flags, checker, &err);
+        };
+        int64_t cost;
+        BOOST_REQUIRE(GetP2MRInputCost(wit, cost, &err));
+        BOOST_CHECK_EQUAL(cost, 200);
+        BOOST_REQUIRE(check(BLOCK_FLAGS));
+        BOOST_CHECK_EQUAL(check(BLOCK_FLAGS | SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM), !reserved);
+        if (reserved) {
+            wit.stack[2].resize(8192);
+            BOOST_CHECK(check(BLOCK_FLAGS));
+            wit.stack[2].push_back(0);
+            BOOST_CHECK(!check(BLOCK_FLAGS));
+            wit.stack[2].clear();
+            wit.stack[3].back() ^= 1;
+            BOOST_CHECK(!check(BLOCK_FLAGS));
+            BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_ROOT);
+            wit.stack[3].back() ^= 1;
+        }
+        wit.stack[1].back() ^= 1;
+        BOOST_CHECK(!check(BLOCK_FLAGS));
+        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_SIG);
+        wit.stack[1].back() ^= 1;
+        wit.stack[wit.stack.size()-2][1] = 0xff;
+        BOOST_CHECK(!check(BLOCK_FLAGS));
+        wit.stack[wit.stack.size()-2][1] = P2MR_SUITE_SHRINCS;
+        for (unsigned i = 0; i < 256; ++i) {
+            if (i == (reserved ? 0xd3u : 0xd1u)) continue;
+            wit.stack.back()[0] = i;
+            BOOST_REQUIRE(!check(BLOCK_FLAGS));
+        }
+    }
+}
+
 BOOST_AUTO_TEST_CASE(shrincs_reference_vectors)
 {
     const bytes_t pk = ParseHex(SHRINCS_PK);

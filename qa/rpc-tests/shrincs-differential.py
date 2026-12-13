@@ -31,11 +31,11 @@ int main() {
 
 def cases():
     for shape, counters in [(bytes([1, 3]), range(8)), (bytes([0, 255]), [0, 7, 8, 62, 63, 64, 254, 255, None])]:
-        seed = hashlib.sha384(b"test-only" + shape).digest()
+        seed = hashlib.sha384(b"P1 spend test-only" + shape).digest()
         sk, pk = shrincs_keygen(seed, shape)
         for counter in counters:
             msg = hashlib.sha256(shape + str(counter).encode()).digest()
-            sig = shrincs_sign(msg, b"", sk, counter, bytes(16) if counter is None else None)
+            sig = shrincs_sign(msg, b"dogecoin/p2mr/v1", sk, counter, bytes(16) if counter is None else None)
             if not isinstance(sig, bytes):
                 raise ValueError("reference signing failed")
             yield pk, msg, sig, True
@@ -66,9 +66,9 @@ def main():
                         "-o", str(runner)], cwd=src, input=DRIVER.encode(), check=True)
         data, expected, vectors = bytearray(), bytearray(), bytearray()
         for key, msg, sig, valid in cases():
-            if shrincs_verify(msg, sig, b"", key) != valid:
+            if shrincs_verify(msg, sig, b"dogecoin/p2mr/v1", key) != valid:
                 raise ValueError("unexpected oracle result at case %d" % len(expected))
-            row = dict(key=key.hex(), message=msg.hex(), signature=sig.hex(), valid=valid)
+            row = dict(context="dogecoin/p2mr/v1", key=key.hex(), message=msg.hex(), signature=sig.hex(), valid=valid)
             vectors.extend((json.dumps(row, sort_keys=True) + "\n").encode())
             data.extend(len(sig).to_bytes(2, "big") + key + msg + sig)
             expected.extend(b"1" if valid else b"0")

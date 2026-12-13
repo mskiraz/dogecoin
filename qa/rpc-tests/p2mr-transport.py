@@ -9,7 +9,7 @@ from test_framework.mininode import msg_version, NODE_WITNESS, NodeConn
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, p2p_port, start_node
 
-MARKER = bytes.fromhex("444f474550515701")
+MARKER = bytes.fromhex("444f474550515702")
 MAGIC = NodeConn.MAGIC_BYTES["regtest"]
 
 
@@ -66,12 +66,12 @@ class Negotiation(BitcoinTestFramework):
 
     def run_test(self):
         probe(0, MARKER, 1, [2, 1])
-        for suffix in (b"", MARKER[:-1], MARKER[:-1] + b"\x02", MARKER + b"\x00", MARKER * 2):
+        for suffix in (b"", MARKER[:-1], MARKER[:-1] + b"\x01", MARKER[:-1] + b"\x03", MARKER + b"\x00", MARKER * 2):
             probe(0, suffix, 1 | NODE_WITNESS, [1])
         probe(0, MARKER, 1, [2, 1])
         probe(1, b"", 1, [2, 1])
         probe(1, MARKER, 1, [2, 1])
-        print("9 transport probes passed")
+        print("10 transport probes passed")
 
 
 if __name__ == "__main__":
