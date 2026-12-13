@@ -564,6 +564,12 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     // don't).
     bool fSupportsSegwit = setClientRules.find(segwit_info.name) != setClientRules.end();
 
+    // Check after longpoll and before consulting the cache. Stripped clients
+    // still get legacy-only templates. Witness clients must understand both budgets.
+    if (IsP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1)) &&
+        fSupportsSegwit != (setClientRules.count("p2mr") != 0))
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Stage 2 witness templates require both segwit and p2mr");
+
     // Update block
     static CBlockIndex* pindexPrev;
     static int64_t nStart;

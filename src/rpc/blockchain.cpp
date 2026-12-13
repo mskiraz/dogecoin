@@ -1072,7 +1072,15 @@ UniValue gettxout(const JSONRPCRequest& request)
         ret.pushKV("confirmations", pindex->nHeight - coins.nHeight + 1);
     ret.pushKV("value", ValueFromAmount(coins.vout[n].nValue));
     UniValue o(UniValue::VOBJ);
-    ScriptPubKeyToJSON(coins.vout[n].scriptPubKey, o, true);
+    const CScript& script = coins.vout[n].scriptPubKey;
+    ScriptPubKeyToJSON(script, o, true);
+    if (script.size() == 34 && script[0] == OP_2 && script[1] == 32) {
+        const auto& params = Params().GetConsensus(pindex->nHeight + 1);
+        const bool confirmed = (unsigned int)coins.nHeight != MEMPOOL_HEIGHT;
+        if (confirmed) ret.pushKV("creationheight", (int)coins.nHeight);
+        ret.pushKV("p2mrenforced", confirmed && (int)coins.nHeight >= params.P2MRHeight &&
+                   IsP2MREnabled(pindex, params));
+    }
     ret.pushKV("scriptPubKey", o);
     ret.pushKV("version", coins.nVersion);
     ret.pushKV("coinbase", coins.fCoinBase);

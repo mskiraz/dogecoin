@@ -23,7 +23,7 @@ import time
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework import scrypt_auxpow
 from pq_pool_evidence import observe
-from test_framework.util import (assert_equal, start_node, connect_nodes, sync_blocks,
+from test_framework.util import (assert_equal, assert_raises_jsonrpc, start_node, connect_nodes, sync_blocks,
                                  JSONRPCException, stop_node)
 from test_framework.mininode import (CTransaction, CTxIn, CTxOut, COutPoint, CTxInWitness,
                                      FromHex, COIN)
@@ -197,7 +197,10 @@ class P2MRTest(BitcoinTestFramework):
         # Switch client capabilities to force a fresh template at this tip.
         node = self.nodes[0]
         node.getblocktemplate({"rules": []})
+        for partial in (["segwit"], ["p2mr"]):
+            assert_raises_jsonrpc(-8, "require both", node.getblocktemplate, {"rules": partial})
         template = node.getblocktemplate({"rules": ["segwit", "p2mr"]})
+        assert_raises_jsonrpc(-8, "require both", node.getblocktemplate, {"rules": ["segwit"]})
         costs = {item["txid"]: item["p2mrcost"] for item in template["transactions"]}
         assert_equal(costs[txid], expected)
         assert_equal(sum(costs.values()) <= template["p2mrcostlimit"], True)
@@ -267,8 +270,12 @@ class P2MRTest(BitcoinTestFramework):
         self.case("B1 native P2WPKH fund+spend after stage 1", ok)
 
         # B2: P2MR lookalike created before stage 2 (H-1) and identical program at H
-        self.mine(P2MR_H - 2 - self.height())  # next block is P2MR_H - 1
-        early = self.fund(p2mr_script(lookalike_root), 5 * COIN)
+        # Use the unmodified wallet for the historical lookalike fixture.
+        legacy = self.nodes[2]
+        n0.sendtoaddress(legacy.getnewaddress(), 10)
+        self.mine(P2MR_H - 2 - self.height())
+        sync_blocks(self.nodes)
+        early = self.fund(p2mr_script(lookalike_root), 5 * COIN, node=legacy, broadcast_to=n0)
         self.mine()
         assert_equal(self.confirmed_height(early["txid"]), P2MR_H - 1)
         self.check_rules(True, True)
@@ -280,6 +287,10 @@ class P2MRTest(BitcoinTestFramework):
         late = self.fund(p2mr_script(lookalike_root), 5 * COIN)
         self.mine()
         assert_equal(self.confirmed_height(late["txid"]), P2MR_H)
+        for coin, height in [(early, P2MR_H - 1), (late, P2MR_H)]:
+            info = n0.gettxout(coin["txid"], 0)
+            assert_equal(info["creationheight"], height)
+            assert_equal(info["p2mrenforced"], height >= P2MR_H)
         self.case("C0 identical v2 program created at H-1 and H", True,
                   "heights %d and %d" % (P2MR_H - 1, P2MR_H))
         tx = self.build_spend(late, leaf_ph, [], tamper="empty_witness")
@@ -446,7 +457,7 @@ class P2MRTest(BitcoinTestFramework):
         n0.reconsiderblock(hash_h)
         self.case("R2 reconsider: original tip restored", n0.getbestblockhash() == best)
         stop_node(n1, 1)
-        self.nodes[1] = start_node(1, self.options.tmpdir, ["-segwitheight=%d" % SEGWIT_H, "-p2mrheight=%d" % P2MR_H, "-reindex"])
+        self.nodes[1] = start_node(1, self.options.tmpdir, ["-segwitheight=%d" % SEGWIT_H, "-p2mrheight=%d" % P2MR_H, "-reindex"], binary=os.getenv("DOGECOIND_ALT"))
         connect_nodes(self.nodes[1], 0)
         sync_blocks(self.nodes[0:2], timeout=180)
         self.case("R3 reindex replays every P2MR block to the same tip", self.nodes[1].getbestblockhash() == best)

@@ -9,6 +9,7 @@
 #endif
 
 #include "init.h"
+#include <fstream>
 
 #include "addrman.h"
 #include "amount.h"
@@ -1133,8 +1134,8 @@ bool AppInitParameterInteraction()
         if (nSegwit < 1 || nSegwit > nNever || nP2MR < 1 || nP2MR > nNever) {
             return InitError("-segwitheight and -p2mrheight must be between 1 and 2147483647.");
         }
-        if (nP2MR != nNever && nP2MR < nSegwit) {
-            return InitError("-p2mrheight requires native witness: -p2mrheight must be >= -segwitheight.");
+        if (nP2MR != nNever && nP2MR <= nSegwit) {
+            return InitError("-p2mrheight requires native witness: -p2mrheight must be > -segwitheight.");
         }
         UpdateRegtestPQHeights((int)nSegwit, (int)nP2MR);
         LogPrintf("PQ prototype: SegwitHeight=%d P2MRHeight=%d\n", (int)nSegwit, (int)nP2MR);
@@ -1219,6 +1220,35 @@ bool AppInitSanityChecks()
     return LockDataDirectory(true);
 }
 
+// Called under the data directory lock, before opening or wiping any index.
+// The marker lives outside the indexes so -reindex cannot erase the binding.
+static bool CheckPQProfile(const CChainParams& chain)
+{
+    if (!chain.MineBlocksOnDemand()) return true;
+    const auto& rules = chain.GetConsensus(0);
+    const auto dir = GetDataDir();
+    const auto file = dir / "pq-profile";
+    const std::string expected = strprintf("regtest:%s:v0-dummy-only:P1:KFSH:spend-v1:pop-v1:%d:%d",
+        chain.GenesisBlock().GetHash().GetHex(), rules.SegwitHeight, rules.P2MRHeight);
+    if (boost::filesystem::exists(file)) {
+        std::ifstream in(file.string());
+        std::string stored;
+        if (!std::getline(in, stored) || stored != expected || in.peek() != EOF || in.bad())
+            return InitError("PQ profile mismatch. Use a fresh regtest data directory.");
+        return true;
+    }
+    if (rules.SegwitHeight == std::numeric_limits<int>::max()) return true;
+    if (boost::filesystem::exists(dir / "chainstate") || boost::filesystem::exists(dir / "blocks") ||
+        boost::filesystem::exists(dir / "blk0001.dat"))
+        return InitError("Missing PQ profile for existing chain. Use a fresh regtest data directory.");
+    const auto tmp = dir / "pq-profile.tmp";
+    std::ofstream out(tmp.string(), std::ios::trunc);
+    out << expected << '\n';
+    out.close();
+    if (!out || !RenameOver(tmp, file)) return InitError("Cannot persist PQ profile.");
+    return true;
+}
+
 bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
 {
     const CChainParams& chainparams = Params();
@@ -1230,6 +1260,7 @@ bool AppInitMain(boost::thread_group& threadGroup, CScheduler& scheduler)
         // Detailed error printed inside LockDataDirectory
         return false;
     }
+    if (!CheckPQProfile(chainparams)) return false;
 
 #ifndef WIN32
     CreatePidFile(GetPidFile(), getpid());

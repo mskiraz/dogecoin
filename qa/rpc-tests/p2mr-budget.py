@@ -32,13 +32,15 @@ class BudgetTest(BitcoinTestFramework):
         genesis = bytes.fromhex(node.getblockhash(0))[::-1]
         dest = bytes.fromhex(node.validateaddress(node.getnewaddress())["scriptPubKey"])
         batches = []
+        parents = []
         for count in [400] * 10 + [1]:
             utxo = next(u for u in node.listunspent() if u["spendable"] and u["amount"] > 500)
             fund = CTransaction()
             fund.vin = [CTxIn(COutPoint(int(utxo["txid"], 16), utxo["vout"]), b"", 0xffffffff)]
             fund.vout = [CTxOut(COIN, script) for _ in range(count)]
             fund.vout.append(CTxOut(int(utxo["amount"] * COIN) - (count + 1) * COIN, dest))
-            txid = node.sendrawtransaction(node.signrawtransaction(fund.serialize().hex())["hex"])
+            parents.append(node.signrawtransaction(fund.serialize().hex())["hex"])
+            txid = node.sendrawtransaction(parents[-1])
             batches.append([(int(txid, 16), i) for i in range(count)])
 
         def signed(coins):
@@ -58,14 +60,17 @@ class BudgetTest(BitcoinTestFramework):
             return tx
 
         # Cross the activation boundary with a still-unconfirmed v2 parent.
-        # Evict the child even though the parent itself remains valid.
+        # Evict funding and descendants when the candidate height falls below H.
         boundary = node.getbestblockhash()
         child = node.sendrawtransaction(signed(batches[-1]).serialize_with_witness().hex())
         assert_equal(child in node.getrawmempool(), True)
         node.invalidateblock(boundary)
         assert_equal(child in node.getrawmempool(), False)
+        assert_equal(node.getrawmempool(), [])
         node.reconsiderblock(boundary)
         assert_equal(node.getbestblockhash(), boundary)
+        for raw in parents:
+            node.sendrawtransaction(raw)
         assert_equal(len(node.getrawmempool()), 11)
         node.generate(1)
         sync_blocks(self.nodes)

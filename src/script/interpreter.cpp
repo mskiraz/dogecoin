@@ -1619,6 +1619,7 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
             return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
     }
 
+    if (flags & SCRIPT_VERIFY_WITNESS_NULLDUMMY) flags |= SCRIPT_VERIFY_NULLDUMMY;
     if (!EvalScript(stack, scriptPubKey, flags, checker, SIGVERSION_WITNESS_V0, serror)) {
         return false;
     }

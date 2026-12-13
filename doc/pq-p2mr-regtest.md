@@ -1,7 +1,7 @@
 # DogePQ P2MR regtest prototype — tests and measurements
 
 **Branch:** `pq-regtest-p2mr` (base: `1.14-maint` = tag `v1.14.9`, commit `e0a1c157`)
-**Status:** regtest-only research prototype. Not reviewed. Mainnet and testnet behaviour is unchanged:
+**Status:** regtest-only research prototype. Not reviewed. Mainnet and testnet consensus activation remains disabled.
 `SegwitHeight` and `P2MRHeight` stay at `INT_MAX` there, and the new options are refused outside regtest.
 
 This branch implements stages 1 and 2 of the DogePQ DIP
@@ -9,16 +9,16 @@ This branch implements stages 1 and 2 of the DogePQ DIP
 native witness (v0) and pay-to-Merkle-root (P2MR, witness v2) spending. Stage 3 (direct P2PKH
 migration with a STARK proof) is **not** implemented, because no proving backend has been selected.
 
-**P1 requires a fresh isolated regtest datadir.** Do not reuse the P0 chain, wallet or cached blocks. The old empty-context S signatures fail under P1. The private transport trailer now ends in 02. Neither public network interprets it.
+**This revision requires a fresh isolated regtest datadir, even after an earlier P1 build.** The pq-profile marker binds the genesis, heights, witness-only dummy rule, suite set and signature contexts. The lock is checked before reindex. Do not reuse the P0 chain, wallet or cached blocks. The old empty-context S signatures fail under P1. The private transport trailer now ends in 02. Neither public network interprets it.
 
 ## 1. What changed
 
 | Area | File(s) | Change |
 |---|---|---|
-| Activation | `consensus/params.h`, `chainparams.*`, `init.cpp` | `SegwitHeight`, `P2MRHeight` per consensus copy; `-segwitheight`, `-p2mrheight` (regtest only, `p2mr ≥ segwit`). |
-| Stage 1 | `validation.cpp` | `IsWitnessEnabled()` is height-based. The witness **commitment check now uses the same predicate** as script flags (it used `VersionBitsState` directly). Commitment generation also uses it. |
+| Activation | `consensus/params.h`, `chainparams.*`, `init.cpp` | `SegwitHeight`, `P2MRHeight` per consensus copy; `-segwitheight`, `-p2mrheight` (regtest only, `p2mr > segwit`). |
+| Stage 1 | `validation.cpp` | `IsWitnessEnabled()` is height-based. The witness **commitment check now uses the same predicate** as script flags (it used `VersionBitsState` directly). Commitment generation also uses it. NULLDUMMY applies inside native and wrapped witness v0. Legacy multisig keeps the global relay policy and prior consensus rules. |
 | Stage 2 | `validation.cpp` | `SCRIPT_VERIFY_P2MR` in block and mempool flags. Per-input boundary: a coin created **below** `P2MRHeight` keeps old witness-v2 semantics (DIP 5.3). |
-| Mining and reporting | `rpc/mining.cpp`, `rpc/blockchain.cpp` | Fixed-height regtest exposes `nextblockrules` in `getblockchaininfo`. Templates report active segwit and p2mr rules. Only clients declaring segwit receive witness transactions and the default witness commitment. |
+| Mining and reporting | `rpc/mining.cpp`, `rpc/blockchain.cpp` | Fixed-height regtest exposes `nextblockrules` in `getblockchaininfo`. Templates report active segwit and p2mr rules. In stage 2 declare both segwit and p2mr for a witness template. A partial declaration fails before cache lookup. Declaring neither requests a stripped template. |
 | Interpreter | `script/interpreter.*`, `script_error.*` | P2MR witness parsing, leaf/branch/key commitments, `DogePQ/Spend/v1` digest with a cached base midstate (O(1) per input), five specific errors. No fallback to unknown-version success. P2SH-wrapped 32-byte v2 programs are rejected under the stage 2 flag. |
 | Verifiers | `script/pqverify.*`, `script/sigcache.*`, `pubkey.*` | K: secp256k1 ECDSA through libsecp256k1, using `CPubKey::VerifyCompactStrict` (33-byte compressed key, 64-byte r‖s, high-S **rejected** rather than normalised, DER refused). F: Falcon-padded-1024. H: SPHINCS+-SHA2-128s-simple (liboqs 0.12.0). The liboqs verifiers are kept out of `libdogecoinconsensus`. |
 | Policy | `script/standard.*`, `policy/policy.cpp` | `witness_v2_p2mr` output type, standard only once witness is enabled. |
@@ -68,10 +68,15 @@ advertise `NODE_WITNESS`) and node3 (**unmodified v1.14.9**, regtest defaults, w
 
 The regression suite also checks fixed-height RPC reporting before activation and at both boundaries, template cache changes across clients with and without segwit, and the wrapped-v2 rule in the C++ consensus test. These checks are assertions within the tests, not additional numbered cases.
 
+Additional regression tests run outside the 55 cases.
+
+- `p2mr-boundaries.py` checks 24 multisig block proposals at the stage 1 boundary, funding guards, false roots, confirmed coverage and profile restarts. Check `gettxout` for `creationheight` and `p2mrenforced` before treating a confirmed 32-byte v2 program as covered.
+- `p2mr-matrix.py` checks K, F, S, KF, KS, FS, KFS and the comparison policies H, KH, FH, SH, KFH, KSH, FSH. It covers both S modes, for 21 signed spends and 44 one-signature mutations.
+- The cross-check build simulates missing liboqs and failed descriptor creation. Either must stop startup before chainstate opens. F and H reuse the immutable descriptors checked at startup.
+
 ### 3.1 Test cases (real transactions, broadcast and mined)
 
-All funding transactions are created by the node wallet (`signrawtransaction`) from mined coinbase
-outputs. Every spend is signed by the independent Python implementation (`test_framework/p2mr.py`)
+An unmodified wallet signs the historical H−1 lookalike. Upgraded wallets refuse early P2MR funding. Every spend is signed by the independent Python implementation (`test_framework/p2mr.py`)
 and checked by the C++ node. Negative cases are submitted to node1 and the node's own error text is shown.
 
 | # | Case | Result | Node message / detail |
@@ -89,39 +94,39 @@ and checked by the C++ node. Negative cases are submitted to node1 and the node'
 | 11 | C3 spend single-leaf KH | PASS |  |
 | 12 | C3 spend single-leaf FH | PASS |  |
 | 13 | C3 spend single-leaf KFH | PASS |  |
-| 14 | S altered S stateless | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 14 | S altered S stateless | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
 | 15 | AuxPoW getauxblock S stateless | PASS | chain 98, height 217, full 6435 B, stripped 530 B |
 | 16 | S spend S stateless | PASS | 5777 signature bytes |
-| 17 | S altered KS stateful | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 17 | S altered KS stateful | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
 | 18 | AuxPoW getauxblock KS stateful | PASS | chain 98, height 219, full 1338 B, stripped 530 B |
 | 19 | S spend KS stateful | PASS | 548 signature bytes |
-| 20 | S altered KS stateless | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 20 | S altered KS stateless | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
 | 21 | AuxPoW createauxblock/submitauxblock KS stateless | PASS | chain 98, height 221, full 6557 B, stripped 520 B |
 | 22 | S spend KS stateless | PASS | 5777 signature bytes |
-| 23 | S altered FS stateful | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 23 | S altered FS stateful | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
 | 24 | AuxPoW createauxblock/submitauxblock FS stateful | PASS | chain 98, height 223, full 4308 B, stripped 520 B |
 | 25 | S spend FS stateful | PASS | 548 signature bytes |
-| 26 | S altered KFS stateful | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 26 | S altered KFS stateful | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
 | 27 | AuxPoW createauxblock/submitauxblock KFS stateful | PASS | chain 98, height 225, full 4440 B, stripped 520 B |
 | 28 | S spend KFS stateful | PASS | 548 signature bytes |
 | 29 | C4 OR(K,H) tree spend via K path | PASS |  |
 | 30 | C4 OR(K,H) tree spend via H path | PASS |  |
 | 31 | C5 5-leaf tree, KH leaf at depth 2 | PASS |  |
 | 32 | C6 fund and spend in the same block | PASS |  |
-| 33 | C7a witnesses swapped between inputs | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 33 | C7a witnesses swapped between inputs | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
 | 34 | C7b two P2MR inputs, index-bound signatures | PASS |  |
 | 35 | N1 missing one signature (KFH, 2 of 3) | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
 | 36 | N2 extra witness item | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
-| 37 | N3 substituted K key | PASS | 64: non-mandatory-script-verify-flag (P2MR key does not match leaf key commitment) |
-| 38 | N4 signed wrong input amount | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
-| 39 | N5 signed wrong input index | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
-| 40 | N6 signed for another chain (genesis) | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
+| 37 | N3 substituted K key | PASS | 16: mandatory-script-verify-flag-failed (P2MR key does not match leaf key commitment) |
+| 38 | N4 signed wrong input amount | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
+| 39 | N5 signed wrong input index | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
+| 40 | N6 signed for another chain (genesis) | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
 | 41 | N7 control block not a multiple of 32 bytes | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
 | 42 | N8 wrong control byte (0xc0) | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
-| 43 | N9 high-s secp256k1 signature (n - s) | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
-| 44 | N10 SPHINCS+ signature bit flip | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
-| 45 | N11 secp256k1 signature r bit flip | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
-| 46 | N12 extra wrong sibling (root mismatch) | PASS | 64: non-mandatory-script-verify-flag (P2MR Merkle path does not reconstruct the output root) |
+| 43 | N9 high-s secp256k1 signature (n - s) | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
+| 44 | N10 SPHINCS+ signature bit flip | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
+| 45 | N11 secp256k1 signature r bit flip | PASS | 16: mandatory-script-verify-flag-failed (P2MR signature verification failed) |
+| 46 | N12 extra wrong sibling (root mismatch) | PASS | 16: mandatory-script-verify-flag-failed (P2MR Merkle path does not reconstruct the output root) |
 | 47 | N13 SHRINCS wrong length for indicator | PASS | 16: P2MR suite unknown/disabled or key/signature length wrong |
 | 48 | N14 reordered suites in leaf body | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
 | 49 | N15 rejected spends absent from mempools | PASS |  |
@@ -132,7 +137,7 @@ and checked by the C++ node. Negative cases are submitted to node1 and the node'
 | 54 | L2 unchanged v1.14.9 advertising NODE_WITNESS follows stripped blocks | PASS | height 237 |
 | 55 | L3 full and stripped representations at activation | PASS |  |
 
-Malformed witness structures fail before signature verification with RPC rejection code 16. Several script failures retain code 64 and the non-mandatory flag diagnostic. Both structural checks and signature rules apply to covered inputs during block validation.
+Malformed witness structures fail before signature verification with RPC rejection code 16. Invalid signatures on covered coins also fail with code 16. The historical lookalike retains its policy-only rejection. Both structural checks and signature rules apply to covered inputs during block validation.
 
 ### 3.2 Transaction sizes (measured on the regtest transactions above)
 
@@ -224,7 +229,7 @@ Check all witness shapes before hashing commitments. Charge K 50, F 125, statefu
 
 Run `bash contrib/pq-docker/cross-check.sh` inside the built test image. The script relinks temporary binaries and leaves the normal build intact. A verifier built without liboqs refused activation. The alternate verifier objects built at -O0 agreed with the normal -O2 node on the signed budget test. Setting DOGECOIND_LEGACY also runs the 55 cases with the alternate peer. The two legacy nodes followed to 237. All builds here used ARM64.
 
-The standalone `p2mr-budget.py` checks eviction of a child of an unconfirmed v2 parent across activation. It funds 4,001 K outputs, checks 400 inputs per spend at the transaction limit and 4,000 inputs at the block limit, rejects an extra K check in both cases and verifies that the miner defers overflow to the next block.
+The standalone `p2mr-budget.py` checks eviction of both pending funding and its child when the candidate height falls below activation. It funds 4,001 K outputs, checks 400 inputs per spend at the transaction limit and 4,000 inputs at the block limit, rejects an extra K check in both cases and verifies that the miner defers overflow to the next block.
 
 ### 3.9 Verifier benchmark
 

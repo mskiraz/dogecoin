@@ -13,19 +13,29 @@
 
 #ifdef ENABLE_LIBOQS
 #include <oqs/oqs.h>
+#include <memory>
+#include <stdexcept>
 #endif
 
 namespace {
 
 #ifdef ENABLE_LIBOQS
-bool VerifyOQS(const char* alg, const std::vector<unsigned char>& pk, const std::vector<unsigned char>& sig, const uint256& msg)
+// Construct once in the startup known-answer checks. Both signature
+// descriptors are immutable and OQS_SIG_verify accepts a const descriptor.
+const OQS_SIG* Backend(unsigned char suite)
 {
-    OQS_SIG* s = OQS_SIG_new(alg);
-    if (!s) return false;
-    bool ok = pk.size() == s->length_public_key && sig.size() == s->length_signature &&
-              OQS_SIG_verify(s, msg.begin(), 32, sig.data(), sig.size(), pk.data()) == OQS_SUCCESS;
-    OQS_SIG_free(s);
-    return ok;
+    using Handle = std::unique_ptr<OQS_SIG, decltype(&OQS_SIG_free)>;
+    static const Handle falcon(OQS_SIG_new(OQS_SIG_alg_falcon_padded_1024), OQS_SIG_free);
+    static const Handle sphincs(OQS_SIG_new(OQS_SIG_alg_sphincs_sha2_128s_simple), OQS_SIG_free);
+    return suite == P2MR_SUITE_FALCON ? falcon.get() : sphincs.get();
+}
+
+bool VerifyOQS(unsigned char suite, const std::vector<unsigned char>& pk, const std::vector<unsigned char>& sig, const uint256& msg)
+{
+    const OQS_SIG* s = Backend(suite);
+    if (!s) throw std::runtime_error("P2MR verifier unavailable");
+    return pk.size() == s->length_public_key && sig.size() == s->length_signature &&
+           OQS_SIG_verify(s, msg.begin(), 32, sig.data(), sig.size(), pk.data()) == OQS_SUCCESS;
 }
 #endif
 
@@ -37,8 +47,8 @@ bool PQSuiteAvailable(unsigned char suite)
     case P2MR_SUITE_SHRINCS:
     case P2MR_SUITE_SECP256K1: return true;
 #ifdef ENABLE_LIBOQS
-    case P2MR_SUITE_FALCON: return OQS_SIG_alg_is_enabled(OQS_SIG_alg_falcon_padded_1024);
-    case P2MR_SUITE_SLHDSA: return OQS_SIG_alg_is_enabled(OQS_SIG_alg_sphincs_sha2_128s_simple);
+    case P2MR_SUITE_FALCON:
+    case P2MR_SUITE_SLHDSA: return Backend(suite) != nullptr;
 #endif
     default: return false;
     }
@@ -55,8 +65,8 @@ bool PQVerifySignature(unsigned char suite, const std::vector<unsigned char>& pu
         return pubkey.size() == 33 && (pubkey[0] == 0x02 || pubkey[0] == 0x03) && pk.VerifyCompactStrict(msg, sig);
     }
 #ifdef ENABLE_LIBOQS
-    case P2MR_SUITE_FALCON: return VerifyOQS(OQS_SIG_alg_falcon_padded_1024, pubkey, sig, msg);
-    case P2MR_SUITE_SLHDSA: return VerifyOQS(OQS_SIG_alg_sphincs_sha2_128s_simple, pubkey, sig, msg);
+    case P2MR_SUITE_FALCON:
+    case P2MR_SUITE_SLHDSA: return VerifyOQS(suite, pubkey, sig, msg);
 #endif
     default: return false;
     }

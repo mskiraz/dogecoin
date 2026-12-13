@@ -522,6 +522,8 @@ bool IsWitnessEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& pa
 
 /** PQ prototype: check whether P2MR witness v2 rules apply to the block after pindexPrev. */
 bool IsP2MREnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params);
+// Policy only. Caller holds cs_main.
+bool AllowP2MRFunding(const CScript& script);
 
 /** When there are blocks in the active chain with missing data, rewind the chainstate and remove them from the block index */
 bool RewindBlockIndex(const CChainParams& params);

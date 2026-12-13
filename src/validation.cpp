@@ -504,6 +504,24 @@ unsigned int GetP2SHSigOpCount(const CTransaction& tx, const CCoinsViewCache& in
 
 // Called only after HaveInputs. Resolve native programs using the spent coins,
 // including same-block outputs and unconfirmed parents at MEMPOOL_HEIGHT.
+bool AllowP2MRFunding(const CScript& script)
+{
+    AssertLockHeld(cs_main);
+    if (script.size() != 34 || script[0] != OP_2 || script[1] != 32) return true;
+    if (!IsP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1))) return false;
+    // Legacy Script treats zero and negative zero as false.
+    return (script.back() & 0x7f) || std::any_of(script.begin() + 2, script.end() - 1,
+                                               [](unsigned char c) { return c != 0; });
+}
+
+static unsigned int ActiveWitnessFlags(const CBlockIndex* parent, const Consensus::Params& params)
+{
+    if (!IsWitnessEnabled(parent, params)) return 0;
+    unsigned int flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_WITNESS_NULLDUMMY;
+    if (IsP2MREnabled(parent, params)) flags |= SCRIPT_VERIFY_P2MR;
+    return flags;
+}
+
 static bool CheckP2MRCost(const CTransaction& tx, const CCoinsViewCache& inputs,
                           int64_t& cost, CValidationState& state)
 {
@@ -655,6 +673,11 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
 
     // Rather not work on nonstandard transactions (unless -testnet/-regtest)
     std::string reason;
+    if (fRequireStandard) {
+        for (const auto& out : tx.vout)
+            if (!AllowP2MRFunding(out.scriptPubKey))
+                return state.Invalid(false, REJECT_NONSTANDARD, "p2mr-funding-inactive-or-false-root");
+    }
     if (fRequireStandard && !IsStandardTx(tx, reason, witnessEnabled))
         return state.DoS(0, false, REJECT_NONSTANDARD, reason);
 
@@ -774,7 +797,9 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         if (tx.HasWitness() && fRequireStandard && !IsWitnessStandard(tx, view))
             return state.DoS(0, false, REJECT_NONSTANDARD, "bad-witness-nonstandard", true);
 
-        const bool fP2MRNext = IsP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1));
+        const unsigned int mandatoryFlags = MANDATORY_SCRIPT_VERIFY_FLAGS |
+            ActiveWitnessFlags(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1));
+        const bool fP2MRNext = (mandatoryFlags & SCRIPT_VERIFY_P2MR) != 0;
         int64_t p2mrCost = 0;
         if (fP2MRNext && !CheckP2MRCost(tx, view, p2mrCost, state)) return false;
         int64_t nSigOpsCost = GetTransactionSigOpCost(tx, view, STANDARD_SCRIPT_VERIFY_FLAGS);
@@ -1008,9 +1033,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         if (!Params().RequireStandard()) {
             scriptVerifyFlags = GetArg("-promiscuousmempoolflags", scriptVerifyFlags);
         }
-        // PQ prototype: once P2MR is active for the next block, enforce it in
-        // the mempool too (also for the mandatory re-check below).
-        if (fP2MRNext) scriptVerifyFlags |= SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_P2SH;
+        scriptVerifyFlags |= mandatoryFlags;
 
         // Check against previous transactions
         // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -1037,7 +1060,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         // There is a similar check in CreateNewBlock() to prevent creating
         // invalid blocks, however allowing such transactions into the mempool
         // can be exploited as a DoS attack.
-        if (!CheckInputs(tx, state, view, true, MANDATORY_SCRIPT_VERIFY_FLAGS | (fP2MRNext ? SCRIPT_VERIFY_P2MR : 0), true, txdata))
+        if (!CheckInputs(tx, state, view, true, mandatoryFlags, true, txdata))
         {
             return error("%s: BUG! PLEASE REPORT THIS! ConnectInputs failed against MANDATORY but not STANDARD flags %s, %s",
                 __func__, hash.ToString(), FormatStateMessage(state));
@@ -1541,7 +1564,10 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                     pvChecks->push_back(CScriptCheck());
                     check.swap(pvChecks->back());
                 } else if (!check()) {
-                    if (flags & STANDARD_NOT_MANDATORY_VERIFY_FLAGS) {
+                    unsigned int policyOnly = STANDARD_NOT_MANDATORY_VERIFY_FLAGS;
+                    if (nInputFlags & SCRIPT_VERIFY_WITNESS_NULLDUMMY)
+                        policyOnly &= ~SCRIPT_VERIFY_WITNESS;
+                    if (nInputFlags & policyOnly) {
                         // Check whether the failure was caused by a
                         // non-mandatory script verification check, such as
                         // non-standard DER encodings or non-null dummy
@@ -1549,7 +1575,7 @@ bool CheckInputs(const CTransaction& tx, CValidationState &state, const CCoinsVi
                         // avoid splitting the network between upgraded and
                         // non-upgraded nodes.
                         CScriptCheck check2(*coins, tx, i,
-                                nInputFlags & ~STANDARD_NOT_MANDATORY_VERIFY_FLAGS, cacheStore, &txdata);
+                                nInputFlags & ~policyOnly, cacheStore, &txdata);
                         if (check2())
                             return state.Invalid(false, REJECT_NONSTANDARD, strprintf("non-mandatory-script-verify-flag (%s)", ScriptErrorString(check.GetScriptError())));
                     }
@@ -1961,16 +1987,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         nLockTimeFlags |= LOCKTIME_VERIFY_SEQUENCE;
     }
 
-    // Start enforcing WITNESS rules using versionbits logic.
-    if (IsWitnessEnabled(pindex->pprev, consensus)) {
-        flags |= SCRIPT_VERIFY_WITNESS;
-        flags |= SCRIPT_VERIFY_NULLDUMMY;
-    }
-
-    // PQ prototype stage 2: P2MR witness v2 rules.
-    if (IsP2MREnabled(pindex->pprev, consensus)) {
-        flags |= SCRIPT_VERIFY_P2MR;
-    }
+    flags |= ActiveWitnessFlags(pindex->pprev, consensus);
 
     int64_t nTime2 = GetTimeMicros(); nTimeForks += nTime2 - nTime1;
     LogPrint("bench", "    - Fork checks: %.2fms [%.2fs]\n", 0.001 * (nTime2 - nTime1), nTimeForks * 0.000001);
@@ -2245,6 +2262,14 @@ void static UpdateTip(CBlockIndex *pindexNew, const CChainParams& chainParams) {
         LOCK(mempool.cs);
         std::vector<CTransactionRef> stale;
         for (const auto& entry : mempool.mapTx) {
+            if (pindexNew->nHeight + 1 < h && std::any_of(entry.GetTx().vout.begin(), entry.GetTx().vout.end(),
+                    [](const CTxOut& out) {
+                        const CScript& s = out.scriptPubKey;
+                        return s.size() == 34 && s[0] == OP_2 && s[1] == 32;
+                    })) {
+                stale.push_back(entry.GetSharedTx());
+                continue;
+            }
             for (const auto& in : entry.GetTx().vin) {
                 auto parent = mempool.mapTx.find(in.prevout.hash);
                 if (parent == mempool.mapTx.end()) continue;

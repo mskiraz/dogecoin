@@ -111,6 +111,8 @@ enum
     // PQ prototype: enforce Dogecoin P2MR rules (witness v2, 32-byte program)
     // as specified in the DogePQ DIP, sections 3.3 and 3.4.
     SCRIPT_VERIFY_P2MR = (1U << 16),
+    // Stage 1 consensus scope. Keep the existing global relay flag separate.
+    SCRIPT_VERIFY_WITNESS_NULLDUMMY = (1U << 17),
 };
 
 bool CheckSignatureEncoding(const std::vector<unsigned char> &vchSig, unsigned int flags, ScriptError* serror);
