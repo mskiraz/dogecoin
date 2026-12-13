@@ -3,6 +3,9 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "script/pqverify.h"
+#include "script/pq_kat.h"
+#include "script/shrincs_vectors.h"
+#include "utilstrencodings.h"
 #include "script/shrincs.h"
 #include "script/interpreter.h"
 #include "pubkey.h"
@@ -57,4 +60,26 @@ bool PQVerifySignature(unsigned char suite, const std::vector<unsigned char>& pu
 #endif
     default: return false;
     }
+}
+
+bool CheckP2MRBackends()
+{
+#ifndef ENABLE_LIBOQS
+    return false;
+#else
+    if (std::string(OQS_version()) != "0.12.0") return false;
+    auto check = [](unsigned char suite, const char* key, const char* signature) {
+        const auto pk = ParseHex(key);
+        const auto sig = ParseHex(signature);
+        return PQSuiteAvailable(suite) &&
+               PQVerifySignature(suite, pk, sig, uint256()) &&
+               !PQVerifySignature(suite, pk, sig, uint256S("01"));
+    };
+    if (!check(P2MR_SUITE_SECP256K1, KAT_K_PK, KAT_K_SIG) ||
+        !check(P2MR_SUITE_FALCON, KAT_F_PK, KAT_F_SIG) ||
+        !check(P2MR_SUITE_SLHDSA, KAT_H_PK, KAT_H_SIG)) return false;
+    for (const char* sig : SHRINCS_SIGS)
+        if (!check(P2MR_SUITE_SHRINCS, SHRINCS_PK, sig)) return false;
+    return true;
+#endif
 }

@@ -36,7 +36,7 @@ migration with a STARK proof) is **not** implemented, because no proving backend
 
 [Draft 0.2.0 and reference](https://github.com/SHRINCS/shrincs-bip/tree/aba7b302fbd97059a52f06c3feb2acde9d3f56e0) are pinned for the private profile. The C++ verifier in `src/script/shrincs.cpp` uses Core SHA-256. It checks the complete signature with an empty context and the 32-byte signing message. The stateful path checks the exact index width and range, WOTS+C digit sum and FXMSS path. Stateless verification reconstructs the FORS roots and five XMSS layers. Both modes bind the other root.
 
-The reference signer in `qa/rpc-tests/test_framework/shrincs_reference.py` is test-only. Its original type metadata is omitted for Python 3.8. The 53 top-level functions match the upstream syntax trees. Never use it for production signing. The six input vectors in `src/test/data/shrincs_vectors.h` were generated with the unmodified upstream Python source. The C++ tests check signatures at depths 1, 9, 64, 65 and 255 plus stateless verification, and reject altered messages, roots, paths, lengths and an out-of-range index.
+The reference signer in `qa/rpc-tests/test_framework/shrincs_reference.py` is test-only. Its original type metadata is omitted for Python 3.8. The 53 top-level functions match the upstream syntax trees. Never use it for production signing. The six input vectors in `src/script/shrincs_vectors.h` were generated with the unmodified upstream Python source. The C++ tests check signatures at depths 1, 9, 64, 65 and 255 plus stateless verification, and reject altered messages, roots, paths, lengths and an out-of-range index.
 
 ## 2. How to reproduce
 
@@ -50,7 +50,7 @@ Ubuntu 20.04, GCC 9, liboqs 0.12.0, Python 3.8 (python3-cryptography 2.8 signs K
 
 ## 3. Results
 
-* Prototype C++ tests: **260/260 pass**, including four P2MR cases.
+* Prototype C++ tests: **263/263 pass**, including seven P2MR cases.
 * End-to-end regtest test: **55/55 pass** (`qa/rpc-tests/p2mr-pq.py`).
 
 Heights used: native witness from **150**, P2MR from **200**. Four nodes run:
@@ -72,7 +72,7 @@ and checked by the C++ node. Negative cases are submitted to node1 and the node'
 | 2 | B1 native P2WPKH fund+spend after stage 1 | PASS |  |
 | 3 | B3 pre-stage-2 v2 spend is non-standard on default policy | PASS | 64: non-mandatory-script-verify-flag (Witness version reserved for soft-fork upgrades) |
 | 4 | C0 identical v2 program created at H-1 and H | PASS | heights 199 and 200 |
-| 5 | C1 coin created at H: empty witness rejected by P2MR rule | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
+| 5 | C1 coin created at H: empty witness rejected by P2MR rule | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
 | 6 | C2 coin created at H-1 keeps legacy unknown-version semantics (mined) | PASS |  |
 | 7 | C3 spend single-leaf K | PASS |  |
 | 8 | C3 spend single-leaf F | PASS |  |
@@ -102,20 +102,20 @@ and checked by the C++ node. Negative cases are submitted to node1 and the node'
 | 32 | C6 fund and spend in the same block | PASS |  |
 | 33 | C7a witnesses swapped between inputs | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 34 | C7b two P2MR inputs, index-bound signatures | PASS |  |
-| 35 | N1 missing one signature (KFH, 2 of 3) | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
-| 36 | N2 extra witness item | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
+| 35 | N1 missing one signature (KFH, 2 of 3) | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
+| 36 | N2 extra witness item | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
 | 37 | N3 substituted K key | PASS | 64: non-mandatory-script-verify-flag (P2MR key does not match leaf key commitment) |
 | 38 | N4 signed wrong input amount | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 39 | N5 signed wrong input index | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 40 | N6 signed for another chain (genesis) | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
-| 41 | N7 control block not a multiple of 32 bytes | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
-| 42 | N8 wrong control byte (0xc0) | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
+| 41 | N7 control block not a multiple of 32 bytes | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
+| 42 | N8 wrong control byte (0xc0) | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
 | 43 | N9 high-s secp256k1 signature (n - s) | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 44 | N10 SPHINCS+ signature bit flip | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 45 | N11 secp256k1 signature r bit flip | PASS | 64: non-mandatory-script-verify-flag (P2MR signature verification failed) |
 | 46 | N12 extra wrong sibling (root mismatch) | PASS | 64: non-mandatory-script-verify-flag (P2MR Merkle path does not reconstruct the output root) |
-| 47 | N13 SHRINCS wrong length for indicator | PASS | 64: non-mandatory-script-verify-flag (P2MR suite unknown/disabled or key/signature length wrong) |
-| 48 | N14 reordered suites in leaf body | PASS | 64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block)) |
+| 47 | N13 SHRINCS wrong length for indicator | PASS | 16: P2MR suite unknown/disabled or key/signature length wrong |
+| 48 | N14 reordered suites in leaf body | PASS | 16: P2MR witness malformed (arity, leaf body or control block) |
 | 49 | N15 rejected spends absent from mempools | PASS |  |
 | 50 | R1 invalidate block H: tip below activation | PASS |  |
 | 51 | R2 reconsider: original tip restored | PASS |  |
@@ -124,20 +124,17 @@ and checked by the C++ node. Negative cases are submitted to node1 and the node'
 | 54 | L2 unchanged v1.14.9 advertising NODE_WITNESS follows stripped blocks | PASS | height 237 |
 | 55 | L3 full and stripped representations at activation | PASS |  |
 
-Rejections are reported as `non-mandatory-script-verify-flag`. In v1.14.9 `SCRIPT_VERIFY_WITNESS` is not part of
-`MANDATORY_SCRIPT_VERIFY_FLAGS`, so a peer relaying an invalid P2MR spend is not banned. This matches the segwit
-deployment behaviour inherited from Bitcoin Core 0.14. Block validation applies the full flags: see
-`p2mr_consensus_path`, which calls the same `VerifyScript` as `CScriptCheck` uses from `ConnectBlock`.
+Malformed witness structures fail before signature verification with RPC rejection code 16. Several script failures retain code 64 and the non-mandatory flag diagnostic. Both structural checks and signature rules apply to covered inputs during block validation.
 
 ### 3.2 Transaction sizes (measured on the regtest transactions above)
 
 Each transaction has one P2PKH output. Weight = 3 × stripped + total, as in BIP 141, with Dogecoin's
 `MAX_BLOCK_WEIGHT = 4,000,000` and `MAX_BLOCK_BASE_SIZE = 1,000,000`. "Txs per block" is the weight
-bound alone, and CPU is single-threaded signature verification at the median timings of 3.3.
+bound alone. Section 3.8 imposes a second ceiling. CPU is single-threaded signature verification at the median timings of 3.3.
 
-| Spend (1 output) | Inputs | Total bytes | Stripped | Witness | Weight | vsize | Txs per 4 MWU block | Verify CPU per tx (µs, median) | Verify CPU per full block |
+| Spend (1 output) | Inputs | Total bytes | Stripped | Witness | Weight | vsize | Txs by weight alone | Verify CPU per tx (µs, median) | CPU at weight ceiling |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| P2WPKH (witness v0, secp256k1) | 1 | 195 | 85 | 110 | 450 | 113 | 8888 | 29 | 0.26 s |
+| P2WPKH (witness v0, secp256k1) | 1 | 194 | 85 | 109 | 449 | 113 | 8908 | 29 | 0.26 s |
 | P2MR K (single leaf) | 1 | 224 | 85 | 139 | 479 | 120 | 8350 | 29 | 0.24 s |
 | P2MR F (single leaf) | 1 | 3204 | 85 | 3119 | 3459 | 865 | 1156 | 62 | 0.07 s |
 | P2MR H (single leaf) | 1 | 8017 | 85 | 7932 | 8272 | 2068 | 483 | 267 | 0.13 s |
@@ -208,12 +205,46 @@ python3 pq_pool_evidence.py "$FULL_DATADIR" "$LEGACY_DATADIR" "$AUX_HASH" "$TXID
 
 The collector uses read-only RPCs. It requires regtest, an active chain ID 98 AuxPoW block, the selected witness transaction, matching ordered transaction IDs, stripped legacy transactions and a common tip. It recomputes the witness commitment from the full node's wtxids and coinbase reserve. The five synthetic jobs exercise this same observation function. The collector trusts the local RPC data and cannot identify the operator, prove the signature suite, verify parent-chain inclusion or characterize rejected jobs. Record job IDs, software builds, submit results, stale work, restart and reorg logs separately. Have the operator sign the redacted evidence and include the source revision. Do not share node credentials or wallet data.
 
+### 3.8 Regtest work limits
+
+The profile requires K, F, S and the H comparison backend. The image pins liboqs source commit `f4b96220e4bd208895172acc4fedb5a191d9f5b1`. A finite P2MR height requires liboqs 0.12.0 and startup known-answer checks for each suite, including both S modes. H stays on regtest. Rebuild experimental datadirs from scratch or reindex when changing consensus profiles.
+
+Check all witness shapes before hashing commitments. Charge K 50, F 125, stateful S 200, stateless S 750 and H 550. The limits are 1,425 per input, 20,000 per transaction and 200,000 per block inclusive. Legacy sigops and byte limits apply independently. Templates expose `p2mrcost` on each transaction and `p2mrcostlimit` and `p2mrtxcostlimit` on the template. The separate counter applies from stage 2 and excludes earlier lookalikes.
+
+Run `bash contrib/pq-docker/cross-check.sh` inside the built test image. The script relinks temporary binaries and leaves the normal build intact. A verifier built without liboqs refused activation. The alternate verifier objects built at -O0 agreed with the normal -O2 node on the signed budget test. Setting DOGECOIND_LEGACY also runs the 55 cases with the alternate peer. The two legacy nodes followed to 237. All builds here used ARM64.
+
+The standalone `p2mr-budget.py` checks eviction of a child of an unconfirmed v2 parent across activation. It funds 4,001 K outputs, checks 400 inputs per spend at the transaction limit and 4,000 inputs at the block limit, rejects an extra K check in both cases and verifies that the miner defers overflow to the next block.
+
+### 3.9 Verifier benchmark
+
+Run `src/test/test_dogecoin --run_test=p2mr_tests/p2mr_profile_benchmark`. Each cell shows median / p95 / p99 elapsed microseconds over 101 repetitions of fixed vectors in one ARM64 Docker run. Hybrid rows time sequential verifier calls. Negative cases change only the last check's message or flip the last signature byte. Depth refers to the signer tree. The whole isolated test process peaked at 47,388 KiB RSS. This includes the test harness. No native x86-64 measurements were available.
+
+| Policy | S depth | Valid | Wrong message | Altered signature |
+|---|---|---:|---:|---:|
+| K | — | 25.2 / 36.1 / 48.9 | 28.2 / 40.4 / 51.8 | 24.9 / 31.5 / 44.5 |
+| F | — | 59.9 / 74.9 / 83.4 | 59.9 / 64.3 / 68.7 | 3.4 / 4.2 / 11.8 |
+| H | — | 269.8 / 302.8 / 337.5 | 244.4 / 261.5 / 274.0 | 281.9 / 292.5 / 329.8 |
+| S | 1 | 51.8 / 55.5 / 58.8 | 1.2 / 1.2 / 1.2 | 51.8 / 54.6 / 70.0 |
+| KS | 1 | 77.6 / 88.3 / 95.9 | 27.1 / 28.2 / 33.3 | 77.8 / 82.5 / 101.0 |
+| KFS | 1 | 139.5 / 147.2 / 153.9 | 86.9 / 93.6 / 99.2 | 139.4 / 149.7 / 167.2 |
+| S | 9 | 51.9 / 56.1 / 57.1 | 1.2 / 1.2 / 1.2 | 51.9 / 56.0 / 57.0 |
+| S | 64 | 63.0 / 67.7 / 72.1 | 1.2 / 1.2 / 1.2 | 64.7 / 70.8 / 75.0 |
+| S | 65 | 63.2 / 70.8 / 79.6 | 1.2 / 1.2 / 1.2 | 63.2 / 67.4 / 70.2 |
+| S | 255 | 101.4 / 111.9 / 122.9 | 1.2 / 1.2 / 1.2 | 101.4 / 111.3 / 121.0 |
+| KS | 255 | 126.6 / 131.2 / 136.3 | 26.3 / 26.5 / 31.6 | 126.7 / 140.1 / 145.0 |
+| KFS | 255 | 186.6 / 202.6 / 218.0 | 86.2 / 91.2 / 98.0 | 187.8 / 201.2 / 209.6 |
+| S | stateless | 323.6 / 353.6 / 366.5 | 303.8 / 319.0 / 336.1 | 321.8 / 333.6 / 353.1 |
+| KS | stateless | 348.6 / 365.5 / 383.8 | 329.0 / 355.4 / 411.3 | 348.8 / 370.9 / 391.9 |
+| KFS | stateless | 409.1 / 431.3 / 476.6 | 391.5 / 416.8 / 444.0 | 409.4 / 437.8 / 459.4 |
+
+A wrong message can fail early. Mutating a late path byte can cost as much as a valid check. Timing tails vary across runs. In the full unit suite the stateless KFS p99 reached 1,923.1 µs. The fixed weights are provisional and do not bound wall time.
+
 ## 4. Not implemented / open
 
 * Stage 3 migration (STARK verifier, `MIGRATE_V1`, destination PoP). Also, `MAX_STANDARD_VERSION` is 2 in v1.14.9, so a new transaction version is non-standard until policy changes.
 * Independent review of SHRINCS, production signer state management and verification cost limits.
 * Public transport negotiation, interoperability testing and upgrade procedures.
-* A validation-cost budget per suite, and sigop accounting for P2MR (currently 0, as for any unknown witness version).
+* Calibrate public work limits on additional CPUs and mixed workloads. Preserve the independent legacy sigops ceiling.
 * A signature cache for P2MR signatures.
 * Address encoding, wallet support, descriptors and a production P2MR rule name. The regtest template uses `p2mr` provisionally.
 * Replay separation after a stage-3 hard fork: the spend digest commits only to the genesis hash.

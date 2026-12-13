@@ -30,6 +30,7 @@
 #include "rpc/server.h"
 #include "rpc/register.h"
 #include "script/standard.h"
+#include "script/pqverify.h"
 #include "script/sigcache.h"
 #include "scheduler.h"
 #include "timedata.h"
@@ -1206,6 +1207,9 @@ bool AppInitSanityChecks()
     // Initialize elliptic curve code
     ECC_Start();
     globalVerifyHandle.reset(new ECCVerifyHandle());
+    if (Params().GetConsensus(0).P2MRHeight != std::numeric_limits<int>::max() &&
+        !CheckP2MRBackends())
+        return InitError("P2MR regtest requires K, S, F and H known answers and liboqs 0.12.0.");
 
     // Sanity check
     if (!InitSanityCheck())

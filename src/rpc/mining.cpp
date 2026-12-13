@@ -399,6 +399,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
             "             ,...\n"
             "         ],\n"
             "         \"fee\": n,                    (numeric) difference in value between transaction inputs and outputs (in koinu); for coinbase transactions, this is a negative Number of the total collected block fees (ie, not including the block subsidy); if key is not present, fee is unknown and clients MUST NOT assume there isn't one\n"
+            "         \"p2mrcost\" : n,           (numeric) separate P2MR validation units on active regtest\n"
             "         \"sigops\" : n,                (numeric) total SigOps cost, as counted for purposes of block limits; if key is not present, sigop cost is unknown and clients MUST NOT assume it is zero\n"
             "         \"weight\" : n,                (numeric) total transaction weight, as counted for purposes of block limits\n"
             "         \"required\" : true|false      (boolean) if provided and true, this transaction must be in the final block\n"
@@ -417,6 +418,8 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
             "     ,...\n"
             "  ],\n"
             "  \"noncerange\" : \"00000000ffffffff\",(string) A range of valid nonces\n"
+            "  \"p2mrcostlimit\" : n,            (numeric) P2MR units per block on active regtest\n"
+            "  \"p2mrtxcostlimit\" : n,          (numeric) P2MR units per transaction on active regtest\n"
             "  \"sigoplimit\" : n,                 (numeric) limit of sigops in blocks\n"
             "  \"sizelimit\" : n,                  (numeric) limit of block size\n"
             "  \"weightlimit\" : n,                (numeric) limit of block weight\n"
@@ -635,6 +638,8 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
             nTxSigOps /= WITNESS_SCALE_FACTOR;
         }
         entry.pushKV("sigops", nTxSigOps);
+        if (IsP2MREnabled(pindexPrev, consensusParams))
+            entry.pushKV("p2mrcost", pblocktemplate->vTxP2MRCost[index_in_template]);
         entry.pushKV("weight", GetTransactionWeight(tx));
 
         transactions.push_back(entry);
@@ -703,7 +708,11 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
         }
     }
     result.pushKV("version", pblock->nVersion);
-    if (IsP2MREnabled(pindexPrev, consensusParams)) aRules.push_back("p2mr");
+    if (IsP2MREnabled(pindexPrev, consensusParams)) {
+        aRules.push_back("p2mr");
+        result.pushKV("p2mrcostlimit", MAX_P2MR_BLOCK_COST);
+        result.pushKV("p2mrtxcostlimit", MAX_P2MR_TX_COST);
+    }
     result.pushKV("rules", aRules);
     result.pushKV("vbavailable", vbavailable);
     result.pushKV("vbrequired", int(0));

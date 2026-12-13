@@ -5,6 +5,7 @@
 
 #include "interpreter.h"
 #include "script/shrincs.h"
+#include "consensus/consensus.h"
 
 #include "primitives/transaction.h"
 #include "crypto/ripemd160.h"
@@ -1213,16 +1214,17 @@ uint256 TaggedHash(const std::string& tag, const bytes_t& data)
     return out;
 }
 
-bool P2MRSuiteSizes(unsigned char suite, const bytes_t& sig, size_t& pkLen, size_t& sigLen)
+bool P2MRSuiteSizes(unsigned char suite, const bytes_t& sig, size_t& pkLen, size_t& sigLen, int64_t& units)
 {
     switch (suite) {
-    case P2MR_SUITE_SECP256K1: pkLen = 33; sigLen = 64;  return true;
-    case P2MR_SUITE_FALCON: pkLen = 1793; sigLen = 1280; return true;
-    case P2MR_SUITE_SLHDSA: pkLen = 32;   sigLen = 7856; return true;
+    case P2MR_SUITE_SECP256K1: units = 50; pkLen = 33; sigLen = 64;  return true;
+    case P2MR_SUITE_FALCON: units = 125; pkLen = 1793; sigLen = 1280; return true;
+    case P2MR_SUITE_SLHDSA: units = 550; pkLen = 32; sigLen = 7856; return true;
     case P2MR_SUITE_SHRINCS:
         if (sig.empty()) return false;
         pkLen = 48;
         sigLen = ShrincsSignatureSize(sig.front());
+        units = sig.front() == 255 ? 750 : 200;
         return true;
     default: return false;
     }
@@ -1293,8 +1295,9 @@ uint256 P2MRSignMessage(unsigned char suite, const uint256& keyCommitment, const
     return TaggedHash("DogePQ/Sign/v1", d);
 }
 
-static bool VerifyP2MR(const CScriptWitness& witness, const std::vector<unsigned char>& program, const BaseSignatureChecker& checker, ScriptError* serror)
+bool GetP2MRInputCost(const CScriptWitness& witness, int64_t& cost, ScriptError* serror)
 {
+    cost = 0;
     const std::vector<std::vector<unsigned char> >& stack = witness.stack;
     // Witness: [pk1, sig1, ..., pkN, sigN, body, control]; N in 1..3.
     if (stack.size() < 4) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS);
@@ -1316,11 +1319,28 @@ static bool VerifyP2MR(const CScriptWitness& witness, const std::vector<unsigned
         if ((int)suite <= prevSuite) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS); // strictly increasing: no duplicates, no reordering
         prevSuite = suite;
         size_t pkLen, sigLen;
-        if (!P2MRSuiteSizes(suite, stack[2 * i + 1], pkLen, sigLen)) return set_error(serror, SCRIPT_ERR_P2MR_SUITE);
+        int64_t units;
+        if (!P2MRSuiteSizes(suite, stack[2 * i + 1], pkLen, sigLen, units)) return set_error(serror, SCRIPT_ERR_P2MR_SUITE);
         const std::vector<unsigned char>& pk = stack[2 * i];
         const std::vector<unsigned char>& sig = stack[2 * i + 1];
         if (pk.size() != pkLen || sig.size() != sigLen) return set_error(serror, SCRIPT_ERR_P2MR_SUITE);
-        const uint256 commit = P2MRKeyCommitment(suite, pk);
+        if (!AddP2MRCost(cost, units, MAX_P2MR_INPUT_COST))
+            return set_error(serror, SCRIPT_ERR_P2MR_SUITE);
+    }
+    return set_success(serror);
+}
+
+static bool VerifyP2MR(const CScriptWitness& witness, const std::vector<unsigned char>& program, const BaseSignatureChecker& checker, ScriptError* serror)
+{
+    int64_t cost;
+    if (!GetP2MRInputCost(witness, cost, serror)) return false;
+    const auto& stack = witness.stack;
+    const auto& control = stack.back();
+    const auto& body = stack[stack.size() - 2];
+    const unsigned int nKeys = body[0];
+    for (unsigned int i = 0; i < nKeys; i++) {
+        const unsigned char suite = body[1 + 33 * i];
+        const uint256 commit = P2MRKeyCommitment(suite, stack[2 * i]);
         if (memcmp(commit.begin(), &body[1 + 33 * i + 1], 32) != 0) return set_error(serror, SCRIPT_ERR_P2MR_COMMITMENT);
     }
 

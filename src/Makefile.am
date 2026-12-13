@@ -138,6 +138,8 @@ BITCOIN_CORE_H = \
   script/sigcache.h \
   script/shrincs.h \
   script/pqverify.h \
+  script/pq_kat.h \
+  script/shrincs_vectors.h \
   script/sign.h \
   script/standard.h \
   script/ismine.h \

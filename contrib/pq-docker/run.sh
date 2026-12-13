@@ -11,5 +11,5 @@ docker build -t doge-pq-test  -f "$HERE/Dockerfile.test"  "$HERE"
 CONF='--without-gui --without-miniupnpc --with-incompatible-bdb --disable-bench'
 docker run --rm -v "$BASE":/src doge-pq-oqs bash -c "cd /src && ./autogen.sh && ./configure $CONF && make -j\$(nproc)"
 docker run --rm -v "$SRC":/src doge-pq-oqs bash -c "cd /src && ./autogen.sh && ./configure $CONF CPPFLAGS=-DENABLE_LIBOQS LIBS=-loqs && make -j\$(nproc) && ./src/test/test_dogecoin"
-docker run --rm -v "$SRC":/src -v "$BASE":/base -e DOGECOIND=/src/src/dogecoind -e DOGECOIND_LEGACY=/base/src/dogecoind \
-  -e P2MR_REPORT=/src/p2mr-report.json doge-pq-test bash -c "cd /src/qa/rpc-tests && python3 shrincs-differential.py && python3 p2mr-transport.py --srcdir=/src/src && python3 p2mr-pq.py --srcdir=/src/src && python3 p2mr-late-join.py --srcdir=/src/src"
+docker run --rm --network none -v "$SRC":/src -v "$BASE":/base -e DOGECOIND=/src/src/dogecoind -e DOGECOIND_LEGACY=/base/src/dogecoind \
+  -e P2MR_REPORT=/src/p2mr-report.json doge-pq-test bash -c "cd /src/qa/rpc-tests && python3 shrincs-differential.py && python3 p2mr-transport.py --srcdir=/src/src && bash /src/contrib/pq-docker/cross-check.sh && python3 p2mr-late-join.py --srcdir=/src/src"

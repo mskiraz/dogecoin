@@ -7,6 +7,7 @@
 // timing.
 
 #include "chainparams.h"
+#include "consensus/consensus.h"
 #include "hash.h"
 #include "primitives/transaction.h"
 #include "script/interpreter.h"
@@ -14,8 +15,9 @@
 #include "script/script.h"
 #include "script/sigcache.h"
 #include "test/test_bitcoin.h"
-#include "test/data/shrincs_vectors.h"
+#include "script/shrincs_vectors.h"
 #include "script/shrincs.h"
+#include "script/pq_kat.h"
 #include "key.h"
 #include "pubkey.h"
 #include "utilstrencodings.h"
@@ -166,6 +168,51 @@ const unsigned int BLOCK_FLAGS = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SC
 BOOST_FIXTURE_TEST_SUITE(p2mr_tests, BasicTestingSetup)
 
 // DIP Appendix B.3: the C++ helpers must reproduce the published vectors.
+BOOST_AUTO_TEST_CASE(p2mr_cost_bounds)
+{
+    for (int64_t limit : {MAX_P2MR_INPUT_COST, MAX_P2MR_TX_COST, MAX_P2MR_BLOCK_COST}) {
+        int64_t total = limit - 50;
+        BOOST_CHECK(AddP2MRCost(total, 50, limit));
+        BOOST_CHECK(!AddP2MRCost(total, 1, limit));
+        BOOST_CHECK(!AddP2MRCost(total, -1, limit));
+        BOOST_CHECK(!AddP2MRCost(total, INT64_MAX, limit));
+        BOOST_CHECK_EQUAL(total, limit);
+    }
+    CScriptWitness wit;
+    bytes_t body(100);
+    body[0] = 3;
+    body[1] = P2MR_SUITE_FALCON;
+    body[34] = P2MR_SUITE_SHRINCS;
+    body[67] = P2MR_SUITE_SLHDSA;
+    wit.stack = {bytes_t(1793), bytes_t(1280), bytes_t(48), bytes_t(5777, 255),
+                 bytes_t(32), bytes_t(7856), body, bytes_t(1, P2MR_CONTROL_BYTE)};
+    int64_t cost;
+    ScriptError err;
+    BOOST_REQUIRE(GetP2MRInputCost(wit, cost, &err));
+    BOOST_CHECK_EQUAL(cost, MAX_P2MR_INPUT_COST);
+    for (unsigned int i = 0; i < 255; ++i) {
+        wit.stack[3] = bytes_t(ShrincsSignatureSize(i), i);
+        BOOST_REQUIRE(GetP2MRInputCost(wit, cost, &err));
+        BOOST_CHECK_EQUAL(cost, 875);
+    }
+    wit.stack[5].pop_back();
+    BOOST_CHECK(!GetP2MRInputCost(wit, cost, &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_SUITE);
+    // Bad last length wins over an earlier commitment mismatch.
+    CScript empty;
+    BOOST_CHECK(!VerifyScript(empty, P2MRScript(uint256S("01")), &wit, BLOCK_FLAGS, BaseSignatureChecker(), &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_SUITE);
+}
+
+BOOST_AUTO_TEST_CASE(p2mr_backend_profile)
+{
+#ifdef ENABLE_LIBOQS
+    BOOST_CHECK(CheckP2MRBackends());
+#else
+    BOOST_CHECK(!CheckP2MRBackends());
+#endif
+}
+
 BOOST_AUTO_TEST_CASE(p2mr_appendix_b_vectors)
 {
     bytes_t pkK(33, 'k'), pkS(48, 's');
@@ -337,6 +384,46 @@ BOOST_AUTO_TEST_CASE(p2mr_falcon_padding_and_timing)
     Spend sp = MakeSpend(sPFH);
     ScriptError err;
     BOOST_CHECK(Verify(sp, sPFH, BLOCK_FLAGS, &err));
+}
+#endif
+
+#ifdef ENABLE_LIBOQS
+BOOST_AUTO_TEST_CASE(p2mr_profile_benchmark)
+{
+    struct Sample { unsigned char suite; bytes_t pk, sig; };
+    const Sample k{P2MR_SUITE_SECP256K1, ParseHex(KAT_K_PK), ParseHex(KAT_K_SIG)};
+    const Sample f{P2MR_SUITE_FALCON, ParseHex(KAT_F_PK), ParseHex(KAT_F_SIG)};
+    const Sample h{P2MR_SUITE_SLHDSA, ParseHex(KAT_H_PK), ParseHex(KAT_H_SIG)};
+    auto run = [](const char* policy, int depth, std::vector<Sample> samples) {
+        for (int mode = 0; mode < 3; ++mode) {
+            if (mode == 2) samples.back().sig.back() ^= 1; // include late path failures
+            std::vector<double> us;
+            const uint256 good, bad = uint256S("01");
+            for (int i = 0; i < 101; ++i) {
+                auto start = std::chrono::steady_clock::now();
+                bool ok = true;
+                for (const Sample& s : samples)
+                    ok &= PQVerifySignature(s.suite, s.pk, s.sig, mode == 1 && &s == &samples.back() ? bad : good);
+                auto end = std::chrono::steady_clock::now();
+                BOOST_REQUIRE(ok == (mode == 0));
+                us.push_back(std::chrono::duration<double, std::micro>(end-start).count());
+            }
+            std::sort(us.begin(), us.end());
+            printf("PQBENCH %s %d %s %.1f %.1f %.1f\n", policy, depth, mode == 0 ? "ok" : (mode == 1 ? "bad-message" : "bad-signature"), us[50], us[95], us[99]);
+        }
+    };
+    run("K", 0, {k});
+    run("F", 0, {f});
+    run("H", 0, {h});
+    for (const char* hex : SHRINCS_SIGS) {
+        const Sample s{P2MR_SUITE_SHRINCS, ParseHex(SHRINCS_PK), ParseHex(hex)};
+        const int depth = 255 - s.sig.front();
+        run("S", depth, {s});
+        if (depth == 1 || depth == 0 || depth == 255) {
+            run("KS", depth, {k,s});
+            run("KFS", depth, {k,f,s});
+        }
+    }
 }
 #endif
 

@@ -23,7 +23,7 @@
     {
       "case": "C1 coin created at H: empty witness rejected by P2MR rule",
       "result": "PASS",
-      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+      "detail": "16: P2MR witness malformed (arity, leaf body or control block)"
     },
     {
       "case": "C2 coin created at H-1 keeps legacy unknown-version semantics (mined)",
@@ -173,12 +173,12 @@
     {
       "case": "N1 missing one signature (KFH, 2 of 3)",
       "result": "PASS",
-      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+      "detail": "16: P2MR witness malformed (arity, leaf body or control block)"
     },
     {
       "case": "N2 extra witness item",
       "result": "PASS",
-      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+      "detail": "16: P2MR witness malformed (arity, leaf body or control block)"
     },
     {
       "case": "N3 substituted K key",
@@ -203,12 +203,12 @@
     {
       "case": "N7 control block not a multiple of 32 bytes",
       "result": "PASS",
-      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+      "detail": "16: P2MR witness malformed (arity, leaf body or control block)"
     },
     {
       "case": "N8 wrong control byte (0xc0)",
       "result": "PASS",
-      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+      "detail": "16: P2MR witness malformed (arity, leaf body or control block)"
     },
     {
       "case": "N9 high-s secp256k1 signature (n - s)",
@@ -233,12 +233,12 @@
     {
       "case": "N13 SHRINCS wrong length for indicator",
       "result": "PASS",
-      "detail": "64: non-mandatory-script-verify-flag (P2MR suite unknown/disabled or key/signature length wrong)"
+      "detail": "16: P2MR suite unknown/disabled or key/signature length wrong"
     },
     {
       "case": "N14 reordered suites in leaf body",
       "result": "PASS",
-      "detail": "64: non-mandatory-script-verify-flag (P2MR witness malformed (arity, leaf body or control block))"
+      "detail": "16: P2MR witness malformed (arity, leaf body or control block)"
     },
     {
       "case": "N15 rejected spends absent from mempools",
@@ -280,10 +280,10 @@
     {
       "policy": "P2WPKH (witness v0, secp256k1)",
       "inputs": 1,
-      "total_bytes": 195,
+      "total_bytes": 194,
       "stripped_bytes": 85,
-      "witness_bytes": 110,
-      "weight": 450,
+      "witness_bytes": 109,
+      "weight": 449,
       "vsize": 113
     },
     {

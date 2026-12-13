@@ -57,7 +57,7 @@ class P2MRTest(BitcoinTestFramework):
         up = ["-segwitheight=%d" % SEGWIT_H, "-p2mrheight=%d" % P2MR_H, "-txindex"]
         self.nodes = [
             start_node(0, self.options.tmpdir, up + ["-promiscuousmempoolflags=2049"]),
-            start_node(1, self.options.tmpdir, up),
+            start_node(1, self.options.tmpdir, up, binary=os.getenv("DOGECOIND_ALT")),
             start_node(2, self.options.tmpdir, ["-bip9params=segwit:0:0"], binary=legacy),
             start_node(3, self.options.tmpdir, [], binary=legacy),
         ]
@@ -193,6 +193,15 @@ class P2MRTest(BitcoinTestFramework):
         info = self.nodes[0].getrawtransaction(txid, 1)
         return self.nodes[0].getblock(info["blockhash"])["height"] if "blockhash" in info else None
 
+    def check_cost(self, txid, expected):
+        # Switch client capabilities to force a fresh template at this tip.
+        node = self.nodes[0]
+        node.getblocktemplate({"rules": []})
+        template = node.getblocktemplate({"rules": ["segwit", "p2mr"]})
+        costs = {item["txid"]: item["p2mrcost"] for item in template["transactions"]}
+        assert_equal(costs[txid], expected)
+        assert_equal(sum(costs.values()) <= template["p2mrcostlimit"], True)
+
     def check_rules(self, segwit, p2mr):
         node = self.nodes[0]
         assert_equal(node.getblockchaininfo()["nextblockrules"],
@@ -200,6 +209,8 @@ class P2MRTest(BitcoinTestFramework):
         template = node.getblocktemplate({"rules": ["segwit", "p2mr"]})
         assert_equal("segwit" in template["rules"], segwit)
         assert_equal("p2mr" in template["rules"], p2mr)
+        assert_equal(template.get("p2mrcostlimit"), 200000 if p2mr else None)
+        assert_equal(template.get("p2mrtxcostlimit"), 20000 if p2mr else None)
         assert_equal("weightlimit" in template, segwit)
         assert_equal("default_witness_commitment" in template, segwit)
 
@@ -275,6 +286,7 @@ class P2MRTest(BitcoinTestFramework):
         self.expect_reject("C1 coin created at H: empty witness rejected by P2MR rule", tx, "P2MR witness malformed")
         tx = self.build_spend(early, leaf_ph, [], tamper="empty_witness")
         txid = self.send(n0, tx)
+        self.check_cost(txid, 0)
         self.mine()
         self.case("C2 coin created at H-1 keeps legacy unknown-version semantics (mined)",
                   self.confirmed_height(txid) is not None)
@@ -291,6 +303,7 @@ class P2MRTest(BitcoinTestFramework):
             self.mine()
             tx = self.build_spend(coin, leaf, [])
             txid = self.send(n1, tx)
+            self.check_cost(txid, sum({"K": 50, "F": 125, "H": 550}[c] for c in name))
             self.mine()
             ok = self.confirmed_height(txid) is not None
             self.report["sizes"].append(dict(policy="P2MR %s (single leaf)" % name, inputs=1, **tx_sizes(tx)))
@@ -314,6 +327,8 @@ class P2MRTest(BitcoinTestFramework):
             self.expect_reject("S altered " + name, tx, "P2MR signature verification failed")
             stack[-3] = sig
             txid = self.send(n1, tx)
+            weights = {"K": 50, "F": 125, "S": 750 if sig[0] == 255 else 200}
+            self.check_cost(txid, sum(weights[c] for c in name.split()[0]))
             self.mine_aux(name, txid, legacy_rpc=name in ("S stateless", "KS stateful"))
             self.report["sizes"].append(dict(policy=name, inputs=1, **tx_sizes(tx)))
             self.case("S spend " + name, self.confirmed_height(txid) is not None,
@@ -347,6 +362,7 @@ class P2MRTest(BitcoinTestFramework):
         leaf = Leaf([K1Key(), FalconKey()])
         coin = self.fund(p2mr_script(leaf.hash), 20 * COIN)
         txid = self.send(n0, self.build_spend(coin, leaf, []))
+        self.check_cost(txid, 175)
         self.mine()
         self.case("C6 fund and spend in the same block",
                   self.confirmed_height(coin["txid"]) == self.confirmed_height(txid) == self.height())
@@ -370,6 +386,7 @@ class P2MRTest(BitcoinTestFramework):
             tx.wit.vtxinwit[1].scriptWitness.stack, tx.wit.vtxinwit[0].scriptWitness.stack
         self.expect_reject("C7a witnesses swapped between inputs", tx, "P2MR signature verification failed")
         txid = self.send(n1, good)
+        self.check_cost(txid, 100)
         self.mine()
         self.report["sizes"].append(dict(policy="P2MR K x2 inputs", inputs=2, **tx_sizes(good)))
         self.case("C7b two P2MR inputs, index-bound signatures", self.confirmed_height(txid) is not None)

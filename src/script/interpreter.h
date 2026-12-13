@@ -137,6 +137,8 @@ static const unsigned char P2MR_SUITE_SLHDSA = 0x55;  //!< H: SPHINCS+-SHA2-128s
 static const unsigned char P2MR_LEAF_VERSION = 0xd0;
 static const unsigned char P2MR_CONTROL_BYTE = 0xd1;
 static const unsigned int P2MR_MAX_DEPTH = 8;
+// Validates all structural fields without hashing or invoking a backend.
+bool GetP2MRInputCost(const CScriptWitness& witness, int64_t& cost, ScriptError* serror);
 
 enum SigVersion
 {

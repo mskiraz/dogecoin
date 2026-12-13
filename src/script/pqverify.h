@@ -20,4 +20,7 @@ bool PQVerifySignature(unsigned char suite, const std::vector<unsigned char>& pu
 /** True if this build can verify the given suite. */
 bool PQSuiteAvailable(unsigned char suite);
 
+// Full regtest profile, including the comparison suite. Run after ECC initialization.
+bool CheckP2MRBackends();
+
 #endif // DOGECOIN_SCRIPT_PQVERIFY_H

@@ -502,6 +502,30 @@ unsigned int GetP2SHSigOpCount(const CTransaction& tx, const CCoinsViewCache& in
     return nSigOps;
 }
 
+// Called only after HaveInputs. Resolve native programs using the spent coins,
+// including same-block outputs and unconfirmed parents at MEMPOOL_HEIGHT.
+static bool CheckP2MRCost(const CTransaction& tx, const CCoinsViewCache& inputs,
+                          int64_t& cost, CValidationState& state)
+{
+    cost = 0;
+    if (tx.IsCoinBase()) return true;
+    const int height = Params().GetConsensus(0).P2MRHeight;
+    for (const CTxIn& in : tx.vin) {
+        const CCoins* coins = inputs.AccessCoins(in.prevout.hash);
+        assert(coins);
+        if ((int)coins->nHeight < height) continue;
+        const CScript& script = coins->vout[in.prevout.n].scriptPubKey;
+        if (script.size() != 34 || script[0] != OP_2 || script[1] != 32) continue;
+        int64_t units;
+        ScriptError err;
+        if (!GetP2MRInputCost(in.scriptWitness, units, &err))
+            return state.Invalid(false, REJECT_INVALID, ScriptErrorString(err));
+        if (!AddP2MRCost(cost, units, MAX_P2MR_TX_COST))
+            return state.Invalid(false, REJECT_INVALID, "bad-txns-p2mr-cost");
+    }
+    return true;
+}
+
 int64_t GetTransactionSigOpCost(const CTransaction& tx, const CCoinsViewCache& inputs, int flags)
 {
     int64_t nSigOps = GetLegacySigOpCount(tx) * WITNESS_SCALE_FACTOR;
@@ -750,6 +774,9 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         if (tx.HasWitness() && fRequireStandard && !IsWitnessStandard(tx, view))
             return state.DoS(0, false, REJECT_NONSTANDARD, "bad-witness-nonstandard", true);
 
+        const bool fP2MRNext = IsP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1));
+        int64_t p2mrCost = 0;
+        if (fP2MRNext && !CheckP2MRCost(tx, view, p2mrCost, state)) return false;
         int64_t nSigOpsCost = GetTransactionSigOpCost(tx, view, STANDARD_SCRIPT_VERIFY_FLAGS);
 
         CAmount nValueOut = tx.GetValueOut();
@@ -774,7 +801,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         }
 
         CTxMemPoolEntry entry(ptx, nFees, nAcceptTime, dPriority, chainActive.Height(),
-                              inChainInputValue, fSpendsCoinbase, nSigOpsCost, lp);
+                              inChainInputValue, fSpendsCoinbase, nSigOpsCost, lp, p2mrCost);
         unsigned int nSize = entry.GetTxSize();
 
         // Check that the transaction doesn't have an excessive number of
@@ -983,8 +1010,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         }
         // PQ prototype: once P2MR is active for the next block, enforce it in
         // the mempool too (also for the mandatory re-check below).
-        const bool fP2MRNext = IsP2MREnabled(chainActive.Tip(), Params().GetConsensus(chainActive.Height() + 1));
-        if (fP2MRNext) scriptVerifyFlags |= SCRIPT_VERIFY_P2MR;
+        if (fP2MRNext) scriptVerifyFlags |= SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_P2SH;
 
         // Check against previous transactions
         // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -1956,6 +1982,7 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
     std::vector<int> prevheights;
     CAmount nFees = 0;
     int nInputs = 0;
+    int64_t blockP2MRCost = 0;
     int64_t nSigOpsCost = 0;
     CDiskTxPos pos(pindex->GetBlockPos(), GetSizeOfCompactSize(block.vtx.size()));
     std::vector<std::pair<uint256, CDiskTxPos> > vPos;
@@ -1994,6 +2021,12 @@ bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockIndex* pin
         // * p2sh (when P2SH enabled in flags and excludes coinbase)
         // * witness (when witness enabled in flags and excludes coinbase)
         nSigOpsCost += GetTransactionSigOpCost(tx, view, flags);
+        if (flags & SCRIPT_VERIFY_P2MR) {
+            int64_t cost;
+            if (!CheckP2MRCost(tx, view, cost, state)) return false;
+            if (!AddP2MRCost(blockP2MRCost, cost, MAX_P2MR_BLOCK_COST))
+                return state.Invalid(false, REJECT_INVALID, "bad-blk-p2mr-cost");
+        }
         if (nSigOpsCost > MAX_BLOCK_SIGOPS_COST)
             return state.DoS(100, error("ConnectBlock(): too many sigops"),
                              REJECT_INVALID, "bad-blk-sigops");
@@ -2203,6 +2236,27 @@ void PruneAndFlush() {
 
 /** Update chainActive and related internal data structures. */
 void static UpdateTip(CBlockIndex *pindexNew, const CChainParams& chainParams) {
+    // At the fixed-height transition unconfirmed outputs may change meaning.
+    // Evict spends of unconfirmed v2 and P2SH outputs and their descendants.
+    // Never carry a pre-activation zero-cost entry across this boundary.
+    int h = chainParams.GetConsensus(0).P2MRHeight;
+    if (h != std::numeric_limits<int>::max() && chainActive.Tip() &&
+        (chainActive.Height() + 1 >= h) != (pindexNew->nHeight + 1 >= h)) {
+        LOCK(mempool.cs);
+        std::vector<CTransactionRef> stale;
+        for (const auto& entry : mempool.mapTx) {
+            for (const auto& in : entry.GetTx().vin) {
+                auto parent = mempool.mapTx.find(in.prevout.hash);
+                if (parent == mempool.mapTx.end()) continue;
+                const CScript& prev = parent->GetTx().vout.at(in.prevout.n).scriptPubKey;
+                if ((prev.size() == 34 && prev[0] == OP_2 && prev[1] == 32) || prev.IsPayToScriptHash()) {
+                    stale.push_back(entry.GetSharedTx());
+                    break;
+                }
+            }
+        }
+        for (const auto& tx : stale) mempool.removeRecursive(*tx, MemPoolRemovalReason::REORG);
+    }
     chainActive.SetTip(pindexNew);
 
     // New best block
